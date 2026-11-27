@@ -35,6 +35,9 @@ public class BluetoothManager : MonoBehaviour
     private bool subscriptionStarted;
     private Coroutine retryCoroutine;
     private float nextConnectionCheck;
+    private bool bluetoothEnableRequested;
+    private bool locationSettingsRequested;
+    private bool applicationPaused;
     public string ConnectionStatus { get; private set; } = "권한 확인 중";
 
     private bool checkSerial = false;
@@ -193,9 +196,11 @@ public class BluetoothManager : MonoBehaviour
         if (!permissions.IsGranted)
         {
             SetStatus("권한 허용 필요");
-            yield break;
+            // Do not repeat permission dialogs. Resume if access is granted in Settings.
+            while (!shuttingDown && !permissions.HasRequiredAccess())
+                yield return new WaitForSecondsRealtime(1f);
         }
-        InitializeBluetooth();
+        if (!shuttingDown) InitializeBluetooth();
     }
 
     private void InitializeBluetooth()
@@ -212,13 +217,6 @@ public class BluetoothManager : MonoBehaviour
             bluetoothHelperInstance.OnCharacteristicNotFound += OnCharacteristicNotFound;
             bluetoothHelperInstance.OnCharacteristicChanged += OnCharacteristicChanged;
 
-            if (!bluetoothHelperInstance.IsBluetoothEnabled())
-            {
-                SetStatus("블루투스 켜기 필요");
-                bluetoothHelperInstance.EnableBluetooth();
-                StartCoroutine(WaitForBluetoothAndScan());
-                return;
-            }
             StartDeviceScan();
         }
         catch (Exception ex)
@@ -228,37 +226,71 @@ public class BluetoothManager : MonoBehaviour
         }
     }
 
-    private IEnumerator WaitForBluetoothAndScan()
+    private bool PrepareForConnection()
     {
-        float deadline = Time.realtimeSinceStartup + 30f;
-        while (!shuttingDown && bluetoothHelperInstance != null &&
-            !bluetoothHelperInstance.IsBluetoothEnabled() && Time.realtimeSinceStartup < deadline)
-            yield return null;
+        if (applicationPaused) return false;
+        if (!permissions.HasRequiredAccess())
+        {
+            SetStatus("권한 허용 필요 · 설정 후 자동 연결");
+            return false;
+        }
+        if (!bluetoothHelperInstance.IsBluetoothEnabled())
+        {
+            SetStatus("블루투스 켜기 필요 · 켜지면 자동 연결");
+            if (!bluetoothEnableRequested)
+            {
+                bluetoothEnableRequested = true;
+                // The bundled parameterless API launches Android ACTION_REQUEST_ENABLE.
+                // Request once per OFF period; a refusal must not cause a dialog loop.
+                bluetoothHelperInstance.EnableBluetooth();
+            }
+            return false;
+        }
+        bluetoothEnableRequested = false;
 
-        if (shuttingDown || bluetoothHelperInstance == null) yield break;
-        if (bluetoothHelperInstance.IsBluetoothEnabled())
-            StartDeviceScan();
-        else
-            SetStatus("블루투스 켜기 필요 · 앱 재실행");
+        // The legacy scanner requires foreground location and a GPS/network provider.
+        // Keep those requirements instead of falling back to a manual device picker.
+        if (!permissions.IsLocationServiceEnabled())
+        {
+            SetStatus("위치 서비스 켜기 필요 · 설정 후 자동 연결");
+            if (!locationSettingsRequested)
+            {
+                locationSettingsRequested = true;
+                permissions.OpenLocationSettings();
+            }
+            return false;
+        }
+        locationSettingsRequested = false;
+        return true;
     }
 
     private void StartDeviceScan()
     {
         if (shuttingDown || bluetoothHelperInstance == null || scanPending || connectionPending || wasConnected) return;
-        SetStatus("센서 검색 중");
-        scanPending = true;
         try
         {
+            if (!PrepareForConnection())
+            {
+                QueueRetry();
+                return;
+            }
+            SetStatus("센서 검색 중");
+            scanPending = true;
             bool started = bluetoothHelperInstance.ScanNearbyDevices();
             if (!started) scanPending = false;
             Debug.Log("[PulmoBLE] Scan started: " + started, this);
-            if (!started) SetStatus("검색 시작 실패 · 권한/블루투스/위치 확인");
+            if (!started)
+            {
+                SetStatus("검색 재시도 대기");
+                QueueRetry();
+            }
         }
         catch (Exception ex)
         {
             scanPending = false;
             Debug.LogError("[PulmoBLE] Scan failed: " + ex, this);
-            QueueRetry(true);
+            SetStatus("검색 재시도 대기");
+            QueueRetry();
         }
     }
 
@@ -267,9 +299,18 @@ public class BluetoothManager : MonoBehaviour
         if (shuttingDown || helper != bluetoothHelperInstance || !scanPending) return;
         scanPending = false;
         Debug.Log("[PulmoBLE] Scan result count: " + (devices == null ? 0 : devices.Count), this);
-        if (devices == null || devices.Count == 0)
+        bool foundBreat = false;
+        if (devices != null)
+            foreach (BluetoothDevice device in devices)
+                if (device != null && string.Equals(device.DeviceName, "Breat", StringComparison.Ordinal))
+                {
+                    foundBreat = true;
+                    break;
+                }
+        if (!foundBreat)
         {
-            QueueRetry(true);
+            SetStatus("Breat 대기 · 자동 재검색");
+            QueueRetry();
             return;
         }
 
@@ -282,23 +323,33 @@ public class BluetoothManager : MonoBehaviour
         catch (Exception ex)
         {
             Debug.LogError("[PulmoBLE] Device lookup failed: " + ex, this);
-            QueueRetry(true);
+            SetStatus("센서 재검색 대기");
+            QueueRetry();
         }
     }
 
     private void BeginConnection()
     {
         if (shuttingDown || bluetoothHelperInstance == null || connectionPending || wasConnected) return;
-        connectionPending = true;
-        receivedPressure = false;
-        SetStatus("센서 연결 중");
-        Debug.Log("[PulmoBLE] Connecting to Breat.", this);
-        try { bluetoothHelperInstance.Connect(); }
+        try
+        {
+            if (!PrepareForConnection())
+            {
+                QueueRetry();
+                return;
+            }
+            connectionPending = true;
+            receivedPressure = false;
+            SetStatus("센서 연결 중");
+            Debug.Log("[PulmoBLE] Connecting to Breat.", this);
+            bluetoothHelperInstance.Connect();
+        }
         catch (Exception ex)
         {
             connectionPending = false;
             Debug.LogError("[PulmoBLE] Connect failed: " + ex, this);
-            QueueRetry(true);
+            SetStatus("센서 재검색 대기");
+            QueueRetry();
         }
     }
 
@@ -311,28 +362,28 @@ public class BluetoothManager : MonoBehaviour
         pressure = 0f;
         receivedPressure = false;
         Debug.LogWarning("[PulmoBLE] Connection failed.", this);
-        QueueRetry(false);
+        SetStatus("센서 재연결 대기");
+        QueueRetry();
     }
 
-    private void QueueRetry(bool scanAgain)
+    private void QueueRetry()
     {
         if (shuttingDown || retryCoroutine != null) return;
-        SetStatus(scanAgain ? "재검색 대기" : "재연결 대기");
-        retryCoroutine = StartCoroutine(RetryAfterDelay(scanAgain));
+        retryCoroutine = StartCoroutine(RetryAfterDelay());
     }
 
-    private IEnumerator RetryAfterDelay(bool scanAgain)
+    private IEnumerator RetryAfterDelay()
     {
         // Yield before another native call: even a synchronous failure cannot recurse.
         yield return new WaitForSecondsRealtime(Mathf.Max(0.25f, reconnectDelaySeconds));
-        while (!shuttingDown && bluetoothHelperInstance != null &&
-            (!permissions.HasRequiredAccess() || !bluetoothHelperInstance.IsBluetoothEnabled()))
+        while (!shuttingDown && applicationPaused)
             yield return new WaitForSecondsRealtime(1f);
         retryCoroutine = null;
         if (shuttingDown || bluetoothHelperInstance == null || wasConnected) yield break;
-        Debug.Log("[PulmoBLE] Reconnect attempt: " + (scanAgain ? "scan then name lookup" : "existing Breat helper"), this);
-        if (scanAgain) StartDeviceScan();
-        else BeginConnection();
+        // Always refresh discovery by name. Power-cycling Breat must not depend on
+        // a cached address or a device chosen in a previous Companion picker.
+        Debug.Log("[PulmoBLE] Reconnect attempt: scan then Breat name lookup.", this);
+        StartDeviceScan();
     }
 
     public void onConnected(BluetoothHelper helper)
@@ -420,8 +471,11 @@ public class BluetoothManager : MonoBehaviour
         receivedPressure = false;
         pressure = 0f;
         Debug.LogWarning("[PulmoBLE] Connection lost.", this);
-        QueueRetry(false);
+        SetStatus("센서 재연결 대기");
+        QueueRetry();
     }
+
+    private void OnApplicationPause(bool paused) { applicationPaused = paused; }
 
     private void SetStatus(string status)
     {

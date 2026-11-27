@@ -27,19 +27,26 @@ namespace PulmoTrainer.Bluetooth
         public bool IsLocationServiceEnabled()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // classes.jar otherwise falls back to Companion Device pairing, not the normal BLE scan.
+            // Match the bundled scanner's provider check, not just the global Location toggle.
             using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
             using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
             using (var location = activity.Call<AndroidJavaObject>("getSystemService", "location"))
-            using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
             {
                 if (location == null) return false;
-                if (version.GetStatic<int>("SDK_INT") >= 28) return location.Call<bool>("isLocationEnabled");
-                return location.Call<bool>("isProviderEnabled", "gps") ||
-                    location.Call<bool>("isProviderEnabled", "network");
+                return IsProviderEnabled(location, "gps") || IsProviderEnabled(location, "network");
             }
 #else
             return true;
+#endif
+        }
+
+        public void OpenLocationSettings()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var intent = new AndroidJavaObject("android.content.Intent", "android.settings.LOCATION_SOURCE_SETTINGS"))
+                activity.Call("startActivity", intent);
 #endif
         }
 
@@ -69,6 +76,12 @@ namespace PulmoTrainer.Bluetooth
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        private static bool IsProviderEnabled(AndroidJavaObject location, string provider)
+        {
+            try { return location.Call<bool>("isProviderEnabled", provider); }
+            catch (AndroidJavaException) { return false; }
+        }
+
         private static bool HasAll(string[] permissions)
         {
             foreach (string permission in permissions)
