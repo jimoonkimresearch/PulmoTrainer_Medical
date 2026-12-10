@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.UI;
@@ -27,7 +28,18 @@ public class BluetoothManager : MonoBehaviour
     private readonly PulmoBluetoothPermissions permissions = new PulmoBluetoothPermissions();
     private PulmoBluetoothStatusView statusView;
     private bool shuttingDown;
+    private const string PressureServiceUuid = "00000000-0000-0000-0000-000000001101";
+    private const string PressureCharacteristicUuid = "00000000-0000-0000-0000-000000002101";
+
+    [SerializeField, Min(0.25f)]
+    private float firstPressureTimeoutSeconds = 5f;
+    private float firstPressureDeadline;
+    private bool dataWaitExpired;
+    private string dataWaitDetail;
     private bool receivedPressure;
+    [Flags]
+    private enum PacketReport { None = 0, Notification = 1, WrongChannel = 2, Short = 4, InvalidFloat = 8 }
+    private PacketReport packetReports;
     private bool wasConnected;
     [SerializeField, Min(0.25f)] private float reconnectDelaySeconds = 3f;
     private bool scanPending;
@@ -278,7 +290,7 @@ public class BluetoothManager : MonoBehaviour
             scanPending = true;
             bool started = bluetoothHelperInstance.ScanNearbyDevices();
             if (!started) scanPending = false;
-            Debug.Log("[PulmoBLE] Scan started: " + started, this);
+            TraceBle("Scan started: " + started);
             if (!started)
             {
                 SetStatus("검색 재시도 대기");
@@ -298,37 +310,51 @@ public class BluetoothManager : MonoBehaviour
     {
         if (shuttingDown || helper != bluetoothHelperInstance || !scanPending) return;
         scanPending = false;
-        Debug.Log("[PulmoBLE] Scan result count: " + (devices == null ? 0 : devices.Count), this);
-        bool foundBreat = false;
-        if (devices != null)
-            foreach (BluetoothDevice device in devices)
-                if (device != null && string.Equals(device.DeviceName, "Breat", StringComparison.Ordinal))
-                {
-                    foundBreat = true;
-                    break;
-                }
-        if (!foundBreat)
+        TraceBle("Scan completed: results=" + (devices == null ? 0 : devices.Count));
+        int candidates = SelectSensor(devices, out string actualName);
+        if (candidates != 1)
         {
-            SetStatus("Breat 대기 · 자동 재검색");
+            SetStatus(candidates == 0 ? "호흡 센서 대기 · 자동 재검색" : "센서 여러 대 · 한 대만 켜 주세요");
             QueueRetry();
             return;
         }
 
-        try
-        {
-            // Preserve the working name lookup; do not replace it with a MAC address.
-            bluetoothHelperInstance.setDeviceName("Breat");
-            BeginConnection();
-        }
-        catch (Exception ex)
-        {
-            Debug.LogError("[PulmoBLE] Device lookup failed: " + ex, this);
-            SetStatus("센서 재검색 대기");
-            QueueRetry();
-        }
+        BeginConnection(actualName);
     }
 
-    private void BeginConnection()
+    // Device addresses identify duplicate observations within THIS scan only. Unknown
+    // identities count separately; two supported peripherals must never trigger first-match GATT.
+    private int SelectSensor(LinkedList<BluetoothDevice> devices, out string actualName)
+    {
+        actualName = null;
+        if (devices == null) return 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int candidates = 0;
+        foreach (var device in devices)
+        {
+            string name = device?.DeviceName;
+            bool supported = string.Equals(name, "Breat", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(name, "BreatheInput", StringComparison.OrdinalIgnoreCase);
+            TraceBle("Scan device: name='" + LogName(name) + "' supported=" + supported);
+            if (!supported) continue;
+            string address = device.DeviceAddress;
+            if (!string.IsNullOrWhiteSpace(address) && !seen.Add(address)) continue;
+            if (++candidates == 1) actualName = name;
+        }
+        if (candidates != 1) actualName = null;
+        TraceBle("Scan selection: distinct supported candidates=" + candidates);
+        return candidates;
+    }
+
+    private static string LogName(string name)
+    {
+        return name == null ? "<unnamed>" : name.Replace('\r', ' ').Replace('\n', ' ');
+    }
+
+    [System.Diagnostics.Conditional("UNITY_EDITOR"), System.Diagnostics.Conditional("DEVELOPMENT_BUILD")]
+    private void TraceBle(string message) { Debug.Log("[PulmoBLE] " + message, this); }
+
+    private void BeginConnection(string actualName)
     {
         if (shuttingDown || bluetoothHelperInstance == null || connectionPending || wasConnected) return;
         try
@@ -338,16 +364,19 @@ public class BluetoothManager : MonoBehaviour
                 QueueRetry();
                 return;
             }
+            // The native scanner resolves the cached peripheral with Java String.equals.
+            // Pass the exact spelling seen on air, not a normalized alias or fixed MAC.
+            bluetoothHelperInstance.setDeviceName(actualName);
             connectionPending = true;
             receivedPressure = false;
             SetStatus("센서 연결 중");
-            Debug.Log("[PulmoBLE] Connecting to Breat.", this);
+            TraceBle("GATT connect requested: name='" + actualName + "'");
             bluetoothHelperInstance.Connect();
         }
         catch (Exception ex)
         {
             connectionPending = false;
-            Debug.LogError("[PulmoBLE] Connect failed: " + ex, this);
+            Debug.LogError("[PulmoBLE] GATT connect request failed: " + ex, this);
             SetStatus("센서 재검색 대기");
             QueueRetry();
         }
@@ -356,6 +385,7 @@ public class BluetoothManager : MonoBehaviour
     private void OnConnectionFailed(BluetoothHelper helper)
     {
         if (shuttingDown || helper != bluetoothHelperInstance || (!connectionPending && !wasConnected)) return;
+        TraceBle(wasConnected ? "GATT link lost (failure callback)." : "GATT connection failed before ready callback.");
         connectionPending = false;
         wasConnected = false;
         subscriptionStarted = false;
@@ -382,33 +412,38 @@ public class BluetoothManager : MonoBehaviour
         if (shuttingDown || bluetoothHelperInstance == null || wasConnected) yield break;
         // Always refresh discovery by name. Power-cycling Breat must not depend on
         // a cached address or a device chosen in a previous Companion picker.
-        Debug.Log("[PulmoBLE] Reconnect attempt: scan then Breat name lookup.", this);
+        TraceBle("Retry: fresh scan for a unique supported sensor.");
         StartDeviceScan();
     }
 
     public void onConnected(BluetoothHelper helper)
     {
-        if (shuttingDown || helper != bluetoothHelperInstance || subscriptionStarted) return;
+        if (shuttingDown || helper != bluetoothHelperInstance || !connectionPending || subscriptionStarted) return;
         connectionPending = false;
         scanPending = false;
         subscriptionStarted = true;
         wasConnected = true;
+        receivedPressure = false;
+        packetReports = PacketReport.None;
+        dataWaitDetail = null;
+        dataWaitExpired = false;
+        firstPressureDeadline = Time.realtimeSinceStartup + Mathf.Max(0.25f, firstPressureTimeoutSeconds);
         SetStatus("연결됨 · 데이터 대기");
-        Debug.Log("[PulmoBLE] Connected name='" + helper.getDeviceName() +
-            "' address=" + helper.getDeviceAddress(), this);
+        TraceBle("GATT connected (plugin ready callback).");
+        InspectPressureChannel(helper);
 
         // Keep the original service, characteristic, and Subscribe -> StartListening order.
-        pressureService = new BluetoothHelperService("00000000-0000-0000-0000-000000001101");
-        pressureLevelChar = new BluetoothHelperCharacteristic("00000000-0000-0000-0000-000000002101");
+        pressureService = new BluetoothHelperService(PressureServiceUuid);
+        pressureLevelChar = new BluetoothHelperCharacteristic(PressureCharacteristicUuid);
         pressureService.addCharacteristic(pressureLevelChar);
         try
         {
             helper.Subscribe(pressureService);
-            Debug.Log("[PulmoBLE] Subscribe succeeded: request submitted; waiting for notifications.", this);
+            TraceBle("Subscribe request submitted (not a CCCD acknowledgement); waiting for pressure notifications.");
         }
         catch (Exception ex)
         {
-            SetStatus("연결됨 · 구독 오류");
+            NoteDataWaitDetail("구독 오류");
             Debug.LogError("[PulmoBLE] Subscribe failed. Connection was not reset.", this);
             Debug.LogError("[PulmoBLE] " + ex, this);
             return;
@@ -417,45 +452,134 @@ public class BluetoothManager : MonoBehaviour
         try
         {
             helper.StartListening();
-            Debug.Log("[PulmoBLE] StartListening succeeded.", this);
+            TraceBle("StartListening returned.");
         }
         catch (Exception ex)
         {
             // A legacy stream-listening error does not prove BLE Subscribe failed.
             // Keep any active notification subscription and report the actual failing stage.
-            if (!receivedPressure) SetStatus("연결됨 · 수신 시작 오류");
+            NoteDataWaitDetail("수신 시작 오류");
             Debug.LogError("[PulmoBLE] StartListening failed after Subscribe returned. Connection was not reset.", this);
             Debug.LogError("[PulmoBLE] " + ex, this);
         }
     }
 
+    private void InspectPressureChannel(BluetoothHelper helper)
+    {
+        // Android populates this snapshot during GATT service discovery before OnConnected.
+        // Diagnostics must not abort the existing subscription if the snapshot is unavailable.
+        try
+        {
+            var services = helper.getGattServices();
+            if (services == null) { TraceBle("GATT discovery snapshot unavailable."); return; }
+            bool foundService = false, foundCharacteristic = false, unknownCharacteristics = false;
+            foreach (var service in services)
+            {
+                if (service == null) continue;
+                string id = service.getName();
+                bool expected = SameUuid(id, PressureServiceUuid);
+                TraceBle("Discovered service=" + id + " pressureService=" + expected);
+                if (!expected) continue;
+                foundService = true;
+                var characteristics = service.getCharacteristics();
+                if (characteristics == null) { unknownCharacteristics = true; continue; }
+                foreach (var item in characteristics)
+                {
+                    if (item == null) continue;
+                    string characteristicId = item.getName();
+                    bool matches = SameUuid(characteristicId, PressureCharacteristicUuid);
+                    TraceBle("Discovered characteristic=" + characteristicId + " pressureCharacteristic=" + matches);
+                    foundCharacteristic |= matches;
+                }
+            }
+            TraceBle("Expected service=" + PressureServiceUuid + " found=" + foundService +
+                ", characteristic=" + PressureCharacteristicUuid + " found=" +
+                (foundCharacteristic ? "True" : unknownCharacteristics ? "unknown" : "False"));
+            if (!foundService) NoteDataWaitDetail("센서 서비스 없음");
+            else if (!foundCharacteristic && !unknownCharacteristics) NoteDataWaitDetail("압력 특성 없음");
+        }
+        catch (Exception ex) { TraceBle("GATT discovery snapshot unavailable: " + ex.Message); }
+    }
+
+    private static bool SameUuid(string actual, string expected) =>
+        string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+
+    private bool FirstPacketReport(PacketReport kind)
+    {
+        if ((packetReports & kind) != 0) return false;
+        packetReports |= kind;
+        return true;
+    }
+
     private void OnCharacteristicChanged(BluetoothHelper helper, byte[] value,
         BluetoothHelperCharacteristic characteristic)
     {
-        if (shuttingDown || value == null || value.Length < 4) return;
-        // The original protocol reads the first four bytes, including in longer notifications.
+        if (shuttingDown || helper != bluetoothHelperInstance || !wasConnected) return;
+        int length = value == null ? 0 : value.Length;
+        string service = characteristic?.getService();
+        string channel = characteristic?.getName();
+        if (FirstPacketReport(PacketReport.Notification))
+            TraceBle("First notification: service=" + service + " characteristic=" + channel + " payloadBytes=" + length);
+        if (!SameUuid(service, PressureServiceUuid) || !SameUuid(channel, PressureCharacteristicUuid))
+        {
+            if (FirstPacketReport(PacketReport.WrongChannel))
+                TraceBle("Ignored notification outside pressure channel: service=" + service + " characteristic=" + channel);
+            return;
+        }
+        if (length < 4)
+        {
+            if (FirstPacketReport(PacketReport.Short))
+                TraceBle("Invalid pressure payload: payloadBytes=" + length + ", expected at least 4.");
+            return;
+        }
+        // Use the original first-four-byte binary float and preserve the inhalation/exhalation sign.
         encoder sample = new encoder { byte0 = value[0], byte1 = value[1], byte2 = value[2], byte3 = value[3] };
-        if (float.IsNaN(sample.encodedFloat) || float.IsInfinity(sample.encodedFloat)) return;
+        if (float.IsNaN(sample.encodedFloat) || float.IsInfinity(sample.encodedFloat))
+        {
+            if (FirstPacketReport(PacketReport.InvalidFloat))
+                TraceBle("Invalid pressure float=" + sample.encodedFloat + " payloadBytes=" + length);
+            return;
+        }
         readData = sample;
         pressure = sample.encodedFloat;
         if (!receivedPressure)
         {
             receivedPressure = true;
             SetStatus("연결됨");
-            Debug.Log("[PulmoBLE] First valid pressure sample received.", this);
+            TraceBle("First valid pressure=" + pressure.ToString("R", CultureInfo.InvariantCulture) +
+                " payloadBytes=" + length);
         }
+    }
+
+    private void NoteDataWaitDetail(string detail, bool discoveryError = false)
+    {
+        if (receivedPressure || (dataWaitDetail != null && !discoveryError)) return;
+        dataWaitDetail = detail;
+        SetStatus(dataWaitExpired ? "연결됨 · 센서 데이터 없음 (" + detail + ")" : "연결됨 · " + detail);
     }
 
     private void OnServiceNotFound(BluetoothHelper helper, string service)
     {
-        Debug.LogError("[PulmoBLE] Missing service: " + service, this);
-        SetStatus("연결됨 · 센서 서비스 확인 필요");
+        if (shuttingDown || helper != bluetoothHelperInstance || !wasConnected) return;
+        TraceBle("GATT missing service: " + service);
+        if (SameUuid(service, PressureServiceUuid)) NoteDataWaitDetail("센서 서비스 없음", true);
     }
 
     private void OnCharacteristicNotFound(BluetoothHelper helper, string service, string characteristic)
     {
-        Debug.LogError("[PulmoBLE] Missing characteristic: " + service + "/" + characteristic, this);
-        SetStatus("연결됨 · 센서 데이터 항목 확인 필요");
+        if (shuttingDown || helper != bluetoothHelperInstance || !wasConnected) return;
+        TraceBle("GATT missing characteristic: " + service + "/" + characteristic);
+        if (SameUuid(service, PressureServiceUuid) && SameUuid(characteristic, PressureCharacteristicUuid))
+            NoteDataWaitDetail("압력 특성 없음", true);
+    }
+
+    private void CheckFirstPressureTimeout()
+    {
+        if (receivedPressure || dataWaitExpired || Time.realtimeSinceStartup < firstPressureDeadline) return;
+        dataWaitExpired = true;
+        SetStatus(dataWaitDetail == null ? "연결됨 · 센서 데이터 없음" : "연결됨 · 센서 데이터 없음 (" + dataWaitDetail + ")");
+        TraceBle("First valid pressure timed out. First notification received=" +
+            ((packetReports & PacketReport.Notification) != 0) + "; link and subscription retained.");
     }
 
     private void Update()
@@ -464,7 +588,11 @@ public class BluetoothManager : MonoBehaviour
         if (shuttingDown || bluetoothHelperInstance == null || !wasConnected ||
             Time.realtimeSinceStartup < nextConnectionCheck) return;
         nextConnectionCheck = Time.realtimeSinceStartup + 0.5f;
-        if (bluetoothHelperInstance.isConnected()) return;
+        if (bluetoothHelperInstance.isConnected())
+        {
+            CheckFirstPressureTimeout();
+            return;
+        }
         wasConnected = false;
         connectionPending = false;
         subscriptionStarted = false;
