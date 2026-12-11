@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -8,9 +9,22 @@ using PulmoTrainer.Inputs;
 [DefaultExecutionOrder(-10000)]
 public sealed class EditorSimulation : MonoBehaviour
 {
-    [Header("Windows Editor Simulation")]
-    [Tooltip("Windows Editor의 Play Mode에서만 동작합니다. 다른 씬을 직접 실행해도 자동 생성되며 Android에서는 실행하지 않습니다.")]
-    [SerializeField] private bool isSimulatingOnEditor = true;
+    // Read only during one-time migration from the original BreathTest scene.
+    // The custom Inspector edits the project setting, never this scene-local value.
+    [SerializeField, HideInInspector] private bool isSimulatingOnEditor = true;
+#if UNITY_EDITOR
+    internal bool LegacySimulationEnabled => isSimulatingOnEditor && enabled && IsHierarchyEnabled(transform);
+
+    private static bool IsHierarchyEnabled(Transform current)
+    {
+        while (current != null)
+        {
+            if (!current.gameObject.activeSelf) return false;
+            current = current.parent;
+        }
+        return true;
+    }
+#endif
 
     [Header("Target")]
     [Tooltip("비워두면 현재 씬의 활성 IBreathPressureReceiver를 연결합니다. 씬 전환 시 다시 연결합니다.")]
@@ -37,26 +51,35 @@ public sealed class EditorSimulation : MonoBehaviour
     }
 
 #if UNITY_EDITOR_WIN
+    private const string SimulationStatus = "시뮬레이션 중";
     private static EditorSimulation instance;
+    private static bool sessionEnabled;
+    private readonly Dictionary<Text, string> previousLabels = new Dictionary<Text, string>();
     private IBreathPressureReceiver receiver;
     private MonoBehaviour receiverOwner;
     private float simulatedPressure;
     private bool waitingForKeyRelease;
 
     // Read-only signal used before BluetoothManager initializes its editor connection path.
-    public static bool IsRunning => instance != null && instance.enabled && instance.isSimulatingOnEditor;
+    public static bool IsRunning => sessionEnabled && instance != null && instance.enabled;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetPlaySession()
     {
         // Also runs when Enter Play Mode has domain reload disabled.
-        if (instance != null) instance.UnsubscribeSceneEvents();
+        UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+        if (!ReferenceEquals(instance, null)) instance.ReleaseBindings();
+        sessionEnabled = false;
         instance = null;
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Bootstrap()
     {
+        sessionEnabled = PulmoEditorSimulationSettings.EnabledForPlay;
+        if (!sessionEnabled) return; // No search, auto-creation, status claim or neutral write.
+        UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+
         // Scene objects already exist here, but Awake has not run; include inactive objects
         // in the lookup and inspect the serialized hierarchy flags to reuse the scene copy.
         foreach (EditorSimulation simulation in FindObjectsByType<EditorSimulation>(
@@ -67,7 +90,7 @@ public sealed class EditorSimulation : MonoBehaviour
             simulation.ClaimSession();
             return;
         }
-        new GameObject(nameof(EditorSimulation)).AddComponent<EditorSimulation>();
+        new GameObject(nameof(EditorSimulation)).AddComponent<EditorSimulation>().ClaimSession();
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -77,23 +100,14 @@ public sealed class EditorSimulation : MonoBehaviour
         if (IsRunning) instance.BindScene(SceneManager.GetActiveScene());
     }
 
-    private static bool IsHierarchyEnabled(Transform current)
+    private static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
     {
-        while (current != null)
-        {
-            if (!current.gameObject.activeSelf) return false;
-            current = current.parent;
-        }
-        return true;
+        if (state == UnityEditor.PlayModeStateChange.ExitingPlayMode) ResetPlaySession();
     }
 
     private void ClaimSession()
     {
-        if (!isSimulatingOnEditor)
-        {
-            enabled = false;
-            return;
-        }
+        if (!sessionEnabled || !Application.isPlaying || instance == this || !enabled) return;
         if (instance != null && instance != this)
         {
             enabled = false;
@@ -116,7 +130,7 @@ public sealed class EditorSimulation : MonoBehaviour
     private void OnEnable()
     {
         ClaimSession();
-        if (instance == this) BindScene(SceneManager.GetActiveScene());
+        if (IsRunning && instance == this) BindScene(SceneManager.GetActiveScene());
     }
 
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -128,10 +142,11 @@ public sealed class EditorSimulation : MonoBehaviour
 
     private void BindScene(Scene scene)
     {
+        if (!IsRunning || instance != this || !scene.IsValid() || !scene.isLoaded) return;
         ResetPressure();
         receiver = null;
         receiverOwner = null;
-        if (!scene.IsValid() || !scene.isLoaded) return;
+        RestoreLabels();
 
         if (targetGameManager != null && targetGameManager.scene == scene)
             foreach (MonoBehaviour behaviour in targetGameManager.GetComponents<MonoBehaviour>())
@@ -150,11 +165,11 @@ public sealed class EditorSimulation : MonoBehaviour
                 PulmoBluetoothStatusView view = label.GetComponent<PulmoBluetoothStatusView>();
                 if (view == null) view = label.gameObject.AddComponent<PulmoBluetoothStatusView>();
                 view.Initialize(label);
-                view.SetStatus("시뮬레이션 중");
+                previousLabels[label] = label.text == SimulationStatus ? string.Empty : label.text;
+                view.SetStatus(SimulationStatus);
                 // Visibility and layout remain owned by the existing UI code.
             }
         }
-        targetGameManager = receiverOwner != null ? receiverOwner.gameObject : null;
         SendPressure(0f);
     }
 
@@ -169,11 +184,7 @@ public sealed class EditorSimulation : MonoBehaviour
 
     private void Update()
     {
-        if (!isSimulatingOnEditor)
-        {
-            ResetPressure();
-            return;
-        }
+        if (!IsRunning || instance != this) return;
         bool exhalePressed = PulmoInput.KeyHeld(exhaleKey);
         bool inhalePressed = PulmoInput.KeyHeld(inhaleKey);
         // A held key must not carry the previous scene's breath into the next scene.
@@ -211,7 +222,10 @@ public sealed class EditorSimulation : MonoBehaviour
         SendPressure(0f);
     }
 
-    private void OnApplicationFocus(bool focused) { ResetPressure(); }
+    private void OnApplicationFocus(bool focused)
+    {
+        if (IsRunning && instance == this) ResetPressure();
+    }
 
     private void UnsubscribeSceneEvents()
     {
@@ -219,13 +233,34 @@ public sealed class EditorSimulation : MonoBehaviour
         SceneManager.activeSceneChanged -= OnActiveSceneChanged;
     }
 
-    private void OnDisable()
+    private void RestoreLabels()
+    {
+        foreach (var entry in previousLabels)
+        {
+            // A BLE/status writer that has taken over already owns its new value.
+            if (entry.Key != null && entry.Key.text == SimulationStatus)
+                entry.Key.text = entry.Value;
+        }
+        previousLabels.Clear();
+    }
+
+    private void ReleaseBindings()
     {
         UnsubscribeSceneEvents();
-        ResetPressure();
+        RestoreLabels();
+        // Release a non-neutral pressure once when the owner stops.
+        if (sessionEnabled && simulatedPressure != 0f) SendPressure(0f);
         receiver = null;
         receiverOwner = null;
-        if (instance == this) instance = null;
+        simulatedPressure = 0f;
+        waitingForKeyRelease = true;
+    }
+
+    private void OnDisable()
+    {
+        if (instance != this) return;
+        ReleaseBindings();
+        instance = null;
     }
 #endif
 }
