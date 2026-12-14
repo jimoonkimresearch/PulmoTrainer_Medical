@@ -89,7 +89,10 @@ namespace PulmoTrainer.Telemetry
             source = null;
             current = default;
             Gaze.ResetScene();
-            files.Flush();
+            // Unload can precede the next scene's LateUpdate within one Unity
+            // frame. Keep that frame's events together until its timestamp exists.
+            // Pause/Dispose still drain them even if no more frames are rendered.
+            files.Flush(includePending: lastFrame == Time.frameCount);
         }
 
         internal void Bind(ITrainingSource owner)

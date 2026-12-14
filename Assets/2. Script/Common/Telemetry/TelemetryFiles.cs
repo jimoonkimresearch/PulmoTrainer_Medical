@@ -141,9 +141,9 @@ namespace PulmoTrainer.Telemetry
             pending.Clear();
         }
 
-        internal void Flush()
+        internal void Flush(bool includePending = true)
         {
-            Drain();
+            if (includePending) Drain();
             frames.Flush();
             events.Flush();
         }
