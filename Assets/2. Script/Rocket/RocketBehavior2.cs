@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.UI;
+using PulmoTrainer.Telemetry;
 
 public class RocketBehavior2 : MonoBehaviour
 {
@@ -59,6 +60,19 @@ public class RocketBehavior2 : MonoBehaviour
     public float Height => rocketTr != null ? rocketTr.position.y : transform.position.y;
     public float PerformanceRatio => gameManager != null && gameManager.maxFvc > 0f
         ? Mathf.Clamp01(totalExhale / gameManager.maxFvc) : 0f;
+    internal bool BreathInputLocked => inputLocked;
+    internal string BreathEndReason { get; private set; }
+    internal float? FinalizedScore => finishStarted ? (float?)finalGoalHeight : null;
+
+    internal void CaptureTelemetry(ref TrainingFrame f)
+    {
+        float height = Height;
+        float? progress = targetHeight > 0f ? (float?)Mathf.Clamp01(height / targetHeight) : null;
+        // Reset initializes finalGoalHeight to the launch height; it isn't a goal until lock.
+        f.Progress(progress, FinalizedScore, targetHeight);
+        f.Rocket(height, PerformanceRatio, inputLocked ? (float?)finalGoalHeight : null, currentRiseSpeed);
+    }
+
     public static float MapHeight(float startHeight, float goalHeight, float performance)
         => Mathf.Lerp(startHeight, goalHeight, Mathf.Clamp01(performance));
 
@@ -94,7 +108,12 @@ public class RocketBehavior2 : MonoBehaviour
     public void InHaleStart()
     {
         if (launchStarted || inputLocked || finishStarted) return;
-        if (rocketGameManager != null) rocketGameManager.currState = RocketGameManager.RocketState.INHALE;
+        if (rocketGameManager != null)
+        {
+            bool starting = rocketGameManager.currState != RocketGameManager.RocketState.INHALE;
+            rocketGameManager.currState = RocketGameManager.RocketState.INHALE;
+            if (starting) Telemetry.BeginAttempt(rocketGameManager);
+        }
     }
     public void ReadyForLaunch()
     {
@@ -155,6 +174,11 @@ public class RocketBehavior2 : MonoBehaviour
         if (inputLocked) return;
         inputLocked = true;
         finalGoalHeight = MapHeight(initialPosition.y, targetHeight, PerformanceRatio);
+        if (Telemetry.Enabled && rocketGameManager != null)
+        {
+            BreathEndReason = PerformanceRatio >= 1f ? "PerformanceReached" : "NeutralHold";
+            Telemetry.Observe(rocketGameManager);
+        }
     }
 
     private void FixedUpdate()
@@ -260,6 +284,7 @@ public class RocketBehavior2 : MonoBehaviour
         flightHeight = initialPosition.y;
         finalGoalHeight = initialPosition.y;
         launchStarted = inputLocked = finishStarted = neutralInput = false;
+        BreathEndReason = null;
         SetText(IntakeInput, 0f);
         SetText(fev1Input, 0f);
         SetText(fvcInput, 0f);

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.UI;
 using PulmoTrainer.Bluetooth;
+using PulmoTrainer.Telemetry;
 using UnityEngine.SceneManagement;
 using ArduinoBluetoothAPI;
 
@@ -189,7 +190,11 @@ public class BluetoothManager : MonoBehaviour
             //vrSensorText.text = pressure.ToString();
 
             if (currGameManager != null)
+            {
                 currGameManager.SendMessage("SetsensorData", pressure, SendMessageOptions.DontRequireReceiver);
+                Telemetry.Pressure?.BleDelivered(currGameManager, pressure,
+                    wasConnected && receivedPressure && !shuttingDown);
+            }
             //currGameManager.SendMessage("SetsensorData", pressure);
             //호흡데이터저장테스트용
             //dataList.Add(dataToArray(sensorText.text));
@@ -542,6 +547,7 @@ public class BluetoothManager : MonoBehaviour
         }
         readData = sample;
         pressure = sample.encodedFloat;
+        Telemetry.Pressure?.BleReceived(sample.encodedFloat);
         if (!receivedPressure)
         {
             receivedPressure = true;

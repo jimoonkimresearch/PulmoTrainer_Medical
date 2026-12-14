@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.InputSystem;
+using PulmoTrainer.Telemetry;
 
-public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver
+public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver, ITrainingSource
 {
     public GameObject UImanager = null;
     public Transform playerTr = null;
@@ -54,6 +55,25 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
     public int currFoodeat = 0;
     public GameObject currFoodSeeing = null;
 
+    // The selector clears currFoodSeeing before notifying EyesOffFood on gaze loss.
+    private GameObject telemetryAttemptFood;
+    private int telemetryCountAtStart;
+
+    void ITrainingSource.Capture(ref TrainingFrame f)
+    {
+        bool inhaling = currState == GameState.INHALE;
+        // Do not count a consumed/removed food as a gaze exit. Real gaze loss has its own event.
+        bool attending = currState == GameState.SEEKINGFOOD || currState == GameState.INHALEREADY ||
+            (inhaling && currFoodSeeing != null && currFoodeat == telemetryCountAtStart);
+        f.Context("Inhaler", currStage, Telemetry.State(currState), inhaling ? "Inhale" : null,
+            attending && isActiveAndEnabled && !PulmoTrainer.Training.TrainingEndSequence.IsInputBlocked,
+            inhaling ? telemetryAttemptFood : null);
+        // Food count carries across stages. The finish check uses a cumulative threshold.
+        int target = currStage * 3;
+        f.Progress(target > 0 ? (float)currFoodeat / target : (float?)null, currFoodeat, target);
+        f.Food(inhaling && vrUiManager != null ? vrUiManager.fillAmt : (float?)null, currFoodeat);
+    }
+
     public static InhaleGameManager instance = null;
     private void Awake()
     {
@@ -78,6 +98,7 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
         vrUiManager = VRUIManager.instance;
         loggingManager = GameObject.Find("LoggingManager");
 
+        Telemetry.Bind(this);
         StartCoroutine(CheckState());
     }
 
@@ -94,6 +115,7 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
     {
         while (true)
         {
+            Telemetry.PressureUsed(this, sensorData);
             switch (currState)
             {
                 case (GameState.GUIDE):
@@ -178,6 +200,12 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
                     if (sensorData <= gameManager.sensorActionPotential * -1f)
                     {
                         currState = GameState.INHALE;
+                        if (Telemetry.Enabled)
+                        {
+                            telemetryAttemptFood = currFoodSeeing;
+                            telemetryCountAtStart = currFoodeat;
+                            Telemetry.BeginAttempt(this);
+                        }
                         if (BluetoothManager.instance != null)
                             BluetoothManager.instance.checkingBLE = false;
                     }
@@ -206,6 +234,7 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
                     if(currFoodeat==currStage * 3)
                     {
                         currState = GameState.FINISH;
+                        Telemetry.ScoreFinalized(this, currFoodeat);
                     }
                     break;
                 case (GameState.FINISH):
@@ -256,10 +285,20 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
 
     public void EyesOffFood()
     {
+        // InhaleFood increments before the first EyesOffFood; its caller repeats the reset.
+        // Only the first exit still has the active state and the original, unreset fill.
+        if (currState == GameState.INHALE && Telemetry.Enabled)
+        {
+            int earned = currFoodeat - telemetryCountAtStart;
+            string exit = earned > 0 ? "FoodInhaled" : GazeTelemetrySource.ExitReason(telemetryAttemptFood);
+            Telemetry.EndAttempt(this, exit, earned);
+            telemetryAttemptFood = null;
+        }
         currState = GameState.SEEKINGFOOD;
         intakedAir = 0f;
         vrUiManager.HideInhaleHud();
         vrUiManager.resetFill();
+        Telemetry.Observe(this); // A new food may be selected in the same frame.
     }
 
     public void toNextStage()

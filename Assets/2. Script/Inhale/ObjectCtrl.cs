@@ -14,6 +14,8 @@ public class ObjectCtrl : MonoBehaviour
     // Start is called before the first frame update
     void Start()
     {
+        if (PulmoTrainer.Telemetry.Telemetry.Enabled && CompareTag("INTERACTABLE"))
+            PulmoTrainer.Telemetry.Telemetry.RegisterCandidate(this);
         
         outliner = this.GetComponent<Outline>();
         
