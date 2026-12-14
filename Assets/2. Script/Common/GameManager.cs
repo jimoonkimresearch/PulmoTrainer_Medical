@@ -7,6 +7,7 @@ using System;
 using UnityEngine.Serialization;
 using PulmoTrainer.Calibration;
 using PulmoTrainer.Training;
+using PulmoTrainer.Telemetry;
 
 
 [RequireComponent(typeof(TrainingEndSequence))]
@@ -143,6 +144,7 @@ public class GameManager : MonoBehaviour
         calibratedExhaleCapacity = calibration.ExhaleCapacity;
         calibratedExhalePressure = calibration.ExhalePressure;
         calibratedFev1 = calibration.Fev1;
+        Telemetry.Pressure?.CalibrationApplied(this);
     }
 
     public void LoadGameData()
