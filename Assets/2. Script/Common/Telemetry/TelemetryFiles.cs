@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace PulmoTrainer.Telemetry
+{
+    // Events capture their original context and instant immediately. At LateUpdate
+    // they also get the matching frame timestamp, without backfilling any labels.
+    internal sealed class TelemetryFiles : IDisposable
+    {
+        private const string Version = "1.0";
+        private const string Common = "sessionId,schemaVersion,appVersion,frameIndex,elapsedTimeSec," +
+            "sceneId,gameId,stageIndex,attemptId,gameState,activeTaskTargetId";
+        private const string Frames = Common + ",deltaTimeSec,attemptElapsedTimeSec,breathPhase,taskWindowActive," +
+            "trainingStatus," + PressureTelemetrySource.Columns + "," + GazeTelemetrySource.Columns +
+            ",currentProgress,currentScore,targetValue,respiratoryDifficultyMultiplier,attentionDifficultyParameter," +
+            "rocketHeight,performanceRatio,finalGoalHeight,riseSpeed,activeCandleSetId,extinguishedCount," +
+            "attemptedSetCount,DoseProgress,activeFoodTargetId,foodIntakeProgress,completedTargetCount," +
+            "measurementPhase,measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak";
+        private const string Events = Common + ",eventTimeSec,eventType,targetId,reason,result,previousGameState," +
+            "measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak";
+
+        internal struct Context
+        {
+            internal int Index;
+            internal string Scene;
+            internal int? Attempt;
+            internal string Target;
+            internal TrainingFrame Data;
+        }
+
+        private struct Entry
+        {
+            internal Context Context;
+            internal double Time;
+            internal string Name, Target, Reason, Previous;
+            internal float? Result;
+        }
+
+        private readonly string sessionId = Guid.NewGuid().ToString("N");
+        private readonly string version = UnityEngine.Application.version;
+        private readonly CsvRow frames;
+        private readonly CsvRow events;
+        private readonly List<Entry> pending = new List<Entry>(16);
+        private int lastFrame = -1;
+        private double lastTime;
+
+        internal TelemetryFiles(string root)
+        {
+            string folder = Path.Combine(root, "Telemetry", sessionId);
+            Directory.CreateDirectory(folder);
+            frames = new CsvRow(Path.Combine(folder, "frame_telemetry.csv"), Frames);
+            try { events = new CsvRow(Path.Combine(folder, "events.csv"), Events); }
+            catch { frames.Dispose(); throw; }
+        }
+
+        internal void Enqueue(in Context context, double now, string name, string target,
+            string reason, float? result, string previous)
+        {
+            pending.Add(new Entry { Context = context, Name = name, Time = now, Target = target,
+                Reason = reason, Result = result, Previous = previous });
+        }
+
+        private void CommonFields(CsvRow row, in Context c, double stamp)
+        {
+            row.Add(sessionId);
+            row.Add(Version);
+            row.Add(version);
+            row.Add(c.Index);
+            row.Add(stamp);
+            row.Add(c.Scene);
+            row.Add(c.Data.GameId);
+            row.Add(c.Data.StageIndex);
+            row.Add(c.Attempt);
+            row.Add(c.Data.GameState);
+            row.Add(c.Target);
+        }
+
+        private static void Measurement(CsvRow row, in TrainingFrame f)
+        {
+            row.Add(f.MeasurementRound);
+            row.Add(f.InhaleSum);
+            row.Add(f.ExhaleSum);
+            row.Add(f.Fev1);
+            row.Add(f.InhalePeak);
+            row.Add(f.ExhalePeak);
+        }
+
+        internal void Frame(in Context c, double elapsed, double? attemptTime,
+            PressureTelemetrySource pressure, GazeTelemetrySource gaze)
+        {
+            var f = c.Data;
+            CommonFields(frames, c, elapsed);
+            frames.Add(lastFrame < 0 ? (double?)null : elapsed - lastTime);
+            frames.Add(attemptTime);
+            frames.Add(f.BreathPhase);
+            frames.Add(f.GameId == null ? (bool?)null : f.AttentionActive);
+            frames.Add(f.GameId == null ? "NoSource" : c.Attempt.HasValue ? "Attempt" : "OutsideAttempt");
+            pressure.Write(frames, elapsed);
+            gaze.Write(frames, f, elapsed);
+            frames.Add(f.CurrentProgress);
+            frames.Add(f.CurrentScore);
+            frames.Add(f.TargetValue);
+            frames.Add(f.RespiratoryDifficulty);
+            frames.Add(f.AttentionDifficulty);
+            frames.Add(f.RocketHeight);
+            frames.Add(f.PerformanceRatio);
+            frames.Add(f.FinalGoalHeight);
+            frames.Add(f.RiseSpeed);
+            frames.Add(f.GameId == "Candle" ? c.Target : null);
+            frames.Add(f.ExtinguishedCount);
+            frames.Add(f.AttemptedSetCount);
+            frames.Add(f.DoseProgress);
+            frames.Add(f.GameId == "Inhaler" ? c.Target : null);
+            frames.Add(f.FoodIntakeProgress);
+            frames.Add(f.CompletedTargetCount);
+            frames.Add(f.MeasurementPhase);
+            Measurement(frames, f);
+            frames.End();
+            lastFrame = c.Index;
+            lastTime = elapsed;
+            Drain();
+        }
+
+        private void Drain()
+        {
+            foreach (Entry e in pending)
+            {
+                // A lifecycle callback may fire without a rendered frame. Never
+                // invent a camera sample or attach it to a different frame.
+                CommonFields(events, e.Context, e.Context.Index == lastFrame ? lastTime : e.Time);
+                events.Add(e.Time);
+                events.Add(e.Name);
+                events.Add(e.Target);
+                events.Add(e.Reason);
+                events.Add(e.Result);
+                events.Add(e.Previous);
+                Measurement(events, e.Context.Data);
+                events.End();
+            }
+            pending.Clear();
+        }
+
+        internal void Flush()
+        {
+            Drain();
+            frames.Flush();
+            events.Flush();
+        }
+
+        public void Dispose()
+        {
+            try { Drain(); }
+            finally { try { frames.Dispose(); } finally { events.Dispose(); } }
+        }
+    }
+}
