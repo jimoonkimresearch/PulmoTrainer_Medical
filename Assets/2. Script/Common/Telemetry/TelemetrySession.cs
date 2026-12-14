@@ -103,6 +103,12 @@ namespace PulmoTrainer.Telemetry
             Observe(owner);
         }
 
+        internal void RegisterCandidate(MonoBehaviour owner, int minimumStage)
+        {
+            EnsureScene(); // Component.Start may precede its manager's Start.
+            Gaze.RegisterCandidate(owner, minimumStage);
+        }
+
         private void EndStage(string reason)
         {
             if (attempt.HasValue) CloseAttempt(reason, null, true);

@@ -73,6 +73,12 @@ namespace PulmoTrainer.Telemetry
 
         public static void PressureUsed(MonoBehaviour owner, float sensorData) => Pressure?.Read(owner, sensorData);
 
+        public static void RegisterCandidate(MonoBehaviour owner, int minimumStage = 0)
+        {
+            try { session?.RegisterCandidate(owner, minimumStage); }
+            catch (Exception e) { Fail(e); }
+        }
+
         public static void Observe(ITrainingSource source)
         {
             try { session?.Observe(source); }

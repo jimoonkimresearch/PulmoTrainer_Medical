@@ -116,6 +116,9 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
         pressureLog = loggingManager != null ? loggingManager.GetComponent<Logging>() : null;
 
         Telemetry.Bind(this);
+        if (Telemetry.Enabled)
+            for (int i = 0; i < interactions.Length; ++i)
+                Telemetry.RegisterCandidate(interactions[i], i + 1);
         StartCoroutine(CheckState());
     }
 

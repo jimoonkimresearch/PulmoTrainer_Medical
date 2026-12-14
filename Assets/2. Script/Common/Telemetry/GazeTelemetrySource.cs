@@ -24,6 +24,7 @@ namespace PulmoTrainer.Telemetry
             "gazeExitCount,gazeReentryCount,targetSwitchCount";
 
         private readonly Dictionary<GameObject, string> ids = new Dictionary<GameObject, string>();
+        private readonly List<Candidate> candidates = new List<Candidate>();
         private readonly StringBuilder path = new StringBuilder();
         private readonly AttentionHistory attention = new AttentionHistory();
         private Camera camera;
@@ -65,9 +66,74 @@ namespace PulmoTrainer.Telemetry
             selection = selected;
         }
 
+        private sealed class Candidate
+        {
+            internal readonly MonoBehaviour Owner;
+            private readonly int minimumStage;
+            private readonly Collider[] colliders;
+            internal bool Announced;
+
+            internal Candidate(MonoBehaviour owner, int stage)
+            {
+                Owner = owner;
+                minimumStage = stage;
+                colliders = owner.gameObject.GetComponentsInChildren<Collider>(true);
+            }
+
+            internal bool Available(int? stage)
+            {
+                if (Owner == null || !Owner.isActiveAndEnabled ||
+                    stage.GetValueOrDefault() < minimumStage) return false;
+                foreach (Collider c in colliders)
+                    if (c != null && c.enabled && c.gameObject.activeInHierarchy) return true;
+                return false;
+            }
+        }
+
+        internal void RegisterCandidate(MonoBehaviour owner, int minimumStage = 0)
+        {
+            if (owner == null) return;
+            foreach (Candidate c in candidates)
+                if (c.Owner == owner) return;
+            candidates.Add(new Candidate(owner, minimumStage));
+        }
+
+        // Search reference only: nearest angular direction in the front hemisphere.
+        // Actual selection (and occlusion) still belongs exclusively to the game.
+        private GameObject Search(int? stage, bool searching, Transform pose)
+        {
+            GameObject nearest = null;
+            float bestCosine = 0f;
+            Vector3 origin = pose != null ? pose.position : default;
+            Vector3 forward = pose != null ? pose.forward : default;
+            foreach (Candidate c in candidates)
+            {
+                if (!searching || !c.Available(stage))
+                {
+                    c.Announced = false;
+                    continue;
+                }
+                if (!c.Announced)
+                {
+                    Telemetry.GazeEvent("TargetAvailable", Id(c.Owner.gameObject), "Candidate");
+                    c.Announced = true;
+                }
+                if (pose == null) continue;
+                Vector3 offset = c.Owner.transform.position - origin;
+                float dot = Vector3.Dot(forward, offset);
+                if (dot <= 0f) continue;
+                float cosine = dot / offset.magnitude;
+                if (cosine <= bestCosine) continue;
+                bestCosine = cosine;
+                nearest = c.Owner.gameObject;
+            }
+            return nearest;
+        }
+
         internal void ResetScene()
         {
             ids.Clear();
+            candidates.Clear();
             sampleFrame = -1;
             camera = null;
             selection = null;
@@ -81,7 +147,11 @@ namespace PulmoTrainer.Telemetry
             lost = false;
             lastReference = null;
             attention.Reset(discontinuity);
-            if (discontinuity) poseTime = null;
+            if (discontinuity)
+            {
+                poseTime = null;
+                foreach (Candidate c in candidates) c.Announced = false;
+            }
         }
 
         internal void ResetContinuity()
@@ -153,9 +223,12 @@ namespace PulmoTrainer.Telemetry
             row.Add(onTask);
             // A selected exploratory candidate is not the prescribed task.
             // A task takes precedence even while the user is looking elsewhere.
-            GameObject reference = task != null ? task : selected;
+            GameObject candidate = Search(frame.StageIndex, tracked && frame.AttentionActive && task == null,
+                selected == null ? pose : null);
+            GameObject reference = task != null ? task : selected != null ? selected : candidate;
             row.Add(Id(reference));
-            row.Add(task != null ? "Task" : selected != null ? "Selection" : "None");
+            row.Add(task != null ? "Task" : selected != null ? "Selection" :
+                candidate != null ? "NearestCandidate" : "None");
             WriteReference(row, pose, reference, dt);
             attention.Write(row, elapsedTimeSec, tracked && (frame.AttentionActive || lost),
                 selectedId, available ? Id(task) : null, onTask);
