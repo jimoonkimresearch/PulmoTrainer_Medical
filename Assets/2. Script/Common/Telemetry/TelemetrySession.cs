@@ -226,6 +226,17 @@ namespace PulmoTrainer.Telemetry
             }
         }
 
+        internal void StageClearTime(ITrainingSource owner, float seconds)
+        {
+            if (!ReferenceEquals(owner, source)) return;
+            // The BreathTest finish handler is between its flag and its round
+            // increment here. Use the last observed stage, not a transient index.
+            var c = Snapshot();
+            c.Attempt ??= previousAttempt;
+            files.Enqueue(c, Elapsed, "StageClearTime", target ?? previousTarget, null, null, null,
+                clearTime: seconds);
+        }
+
         internal void CalibrationApplied(GameManager manager)
         {
             if (manager == null || manager != GameManager.instance) return;

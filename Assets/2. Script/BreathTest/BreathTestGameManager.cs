@@ -336,6 +336,7 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
                         vrUiManager.HideExhaleHud();
                         vrUiManager.HideInhaleHud();
                         soundManager.ScoreBoardSound();
+                        Telemetry.StageClearTime(this, clearTime);
                         pressureLog?.logClearTime(clearTime.ToString());
                         currStage = currStage + 1;
                         //vrUiManager.SendMessage("ShowInhaleHud");

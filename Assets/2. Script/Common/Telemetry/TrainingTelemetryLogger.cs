@@ -23,7 +23,8 @@ namespace PulmoTrainer.Telemetry
             if (owner != null) return;
             var settings = Resources.Load<TelemetrySettings>("TrainingTelemetrySettings");
             if (settings == null || !settings.RecordTelemetry) return;
-            Telemetry.Start(Application.persistentDataPath, settings.FlushInterval, settings.PressureStaleAfterSeconds);
+            Telemetry.Start(Application.persistentDataPath, settings.FlushInterval,
+                settings.PressureStaleAfterSeconds, settings.KeepLegacyTextLogs);
 
             var host = new GameObject(nameof(TrainingTelemetryLogger));
             DontDestroyOnLoad(host);

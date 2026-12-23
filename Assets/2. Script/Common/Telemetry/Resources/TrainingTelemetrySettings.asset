@@ -13,5 +13,6 @@ MonoBehaviour:
   m_Name: TrainingTelemetrySettings
   m_EditorClassIdentifier: CommonAD::PulmoTrainer.Telemetry.TelemetrySettings
   recordTelemetry: 1
+  keepLegacyTextLogs: 1
   flushIntervalSeconds: 2
   pressureStaleAfterSeconds: 1

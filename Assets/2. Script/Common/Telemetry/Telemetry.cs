@@ -10,6 +10,8 @@ namespace PulmoTrainer.Telemetry
     {
         private static TelemetrySession session;
         public static bool Enabled => session != null;
+        private static bool keepLegacy = true;
+        internal static bool KeepLegacyTextLogs => !Enabled || keepLegacy;
         private const string FailureKey = "Pulmo.LastRecordingFailure";
         internal static double Now => session?.Elapsed ?? 0d;
         internal static PressureTelemetrySource Pressure => session?.Pressure;
@@ -27,9 +29,11 @@ namespace PulmoTrainer.Telemetry
             return name;
         }
 
-        internal static void Start(string root, float interval, double staleAfterSeconds = 1.0)
+        internal static void Start(string root, float interval, double staleAfterSeconds = 1.0,
+            bool keepLegacyTextLogs = true)
         {
             if (Enabled) return;
+            keepLegacy = keepLegacyTextLogs;
             try
             {
                 string previous = PlayerPrefs.GetString(FailureKey, "");
@@ -124,6 +128,12 @@ namespace PulmoTrainer.Telemetry
         public static void ScoreFinalized(ITrainingSource source, float score)
         {
             try { session?.Score(source, score); }
+            catch (Exception e) { Fail(e); }
+        }
+
+        public static void StageClearTime(ITrainingSource source, float seconds)
+        {
+            try { session?.StageClearTime(source, seconds); }
             catch (Exception e) { Fail(e); }
         }
 

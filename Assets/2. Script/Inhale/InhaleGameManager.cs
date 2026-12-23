@@ -244,6 +244,7 @@ public class InhaleGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
                         yield return new WaitForSeconds(0.5f);
                         inhaleUIManager.InhaleScoreUI();
                         soundManager.SendMessage("ScoreBoardSound");
+                        Telemetry.StageClearTime(this, clearTime);
                         loggingManager.SendMessage("logClearTime", clearTime.ToString());
                         vrUiManager.SendMessage("ShowInhaleHud");
                         //foodReseter.SendMessage("ResetFoods");
