@@ -42,7 +42,8 @@ namespace PulmoTrainer.Telemetry
 
         private Context Snapshot() => new Context
         {
-            Index = Time.frameCount, Scene = sceneName, Attempt = attempt, Target = target, Data = current
+            Index = Time.frameCount, Scene = sceneName, Attempt = attempt, Target = target, Data = current,
+            TrainingStart = files.Run.SessionStartUtc
         };
 
         private void Emit(string name, string reason = null, float? result = null, string previous = null)
@@ -196,8 +197,8 @@ namespace PulmoTrainer.Telemetry
         internal void RecordFrame()
         {
             if (lastFrame == Time.frameCount) return;
-            lastFrame = Time.frameCount;
             EnsureScene();
+            lastFrame = Time.frameCount;
             if (source is MonoBehaviour behaviour && behaviour == null)
             {
                 EndStage("SourceDestroyed");

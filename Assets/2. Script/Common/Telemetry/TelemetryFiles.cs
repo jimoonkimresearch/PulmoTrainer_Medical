@@ -10,8 +10,9 @@ namespace PulmoTrainer.Telemetry
     {
         private const string Version = "2.0";
         private const string Common = "sessionId,schemaVersion,appVersion,frameIndex,elapsedTimeSec," +
-            "sceneId,gameId,stageIndex,attemptId,gameState,activeTaskTargetId";
-        private const string Frames = Common + ",deltaTimeSec,attemptElapsedTimeSec,breathPhase,taskWindowActive," +
+            "sceneId,gameId,stageIndex,attemptId,gameState,activeTaskTargetId," +
+            "participantCode,participantStatus,sessionNumber,sessionStartUtc,runStartUtc";
+        private const string Frames = Common + ",frameCaptureElapsedSec,deltaTimeSec,attemptElapsedTimeSec,breathPhase,taskWindowActive," +
             "trainingStatus," + PressureTelemetrySource.Columns + "," + GazeTelemetrySource.Columns +
             ",currentProgress,currentScore,targetValue,respiratoryDifficultyMultiplier,attentionDifficultyParameter," +
             "rocketHeight,performanceRatio,finalGoalHeight,riseSpeed,activeCandleSetId,extinguishedCount," +
@@ -26,6 +27,7 @@ namespace PulmoTrainer.Telemetry
             internal string Scene;
             internal int? Attempt;
             internal string Target;
+            internal string TrainingStart;
             internal TrainingFrame Data;
         }
 
@@ -37,18 +39,20 @@ namespace PulmoTrainer.Telemetry
             internal float? Result;
         }
 
-        private readonly string sessionId = Guid.NewGuid().ToString("N");
+        internal ClinicalRun Run { get; }
         private readonly string version = UnityEngine.Application.version;
         private readonly CsvRow frames;
         private readonly CsvRow events;
         private readonly List<Entry> pending = new List<Entry>(16);
         private int lastFrame = -1;
         private double lastTime;
+        private int anchorIndex = -1;
+        private double anchorTime;
 
         internal TelemetryFiles(string root)
         {
-            string folder = Path.Combine(root, "Telemetry", sessionId);
-            Directory.CreateDirectory(folder);
+            Run = new ClinicalRun(root);
+            string folder = Run.Folder;
             frames = new CsvRow(Path.Combine(folder, "frame_telemetry.csv"), Frames);
             try { events = new CsvRow(Path.Combine(folder, "events.csv"), Events); }
             catch { frames.Dispose(); throw; }
@@ -63,7 +67,7 @@ namespace PulmoTrainer.Telemetry
 
         private void CommonFields(CsvRow row, in Context c, double stamp)
         {
-            row.Add(sessionId);
+            row.Add(Run.Id);
             row.Add(Version);
             row.Add(version);
             row.Add(c.Index);
@@ -74,6 +78,11 @@ namespace PulmoTrainer.Telemetry
             row.Add(c.Attempt);
             row.Add(c.Data.GameState);
             row.Add(c.Target);
+            row.Add(Run.Participant);
+            row.Add(Run.Assignment);
+            row.Add(Run.Number);
+            row.Add(c.TrainingStart);
+            row.Add(Run.RunStartUtc);
         }
 
         private static void Measurement(CsvRow row, in TrainingFrame f)
@@ -90,8 +99,12 @@ namespace PulmoTrainer.Telemetry
             PressureTelemetrySource pressure, GazeTelemetrySource gaze)
         {
             var f = c.Data;
-            CommonFields(frames, c, elapsed);
-            frames.Add(lastFrame < 0 ? (double?)null : elapsed - lastTime);
+            // A pause/critical transition can force a flush prior to LateUpdate.
+            // Preserve the same join timestamp and keep the actual capture time too.
+            double stamp = Anchor(c.Index, elapsed);
+            CommonFields(frames, c, stamp);
+            frames.Add(elapsed);
+            frames.Add(lastFrame < 0 ? (double?)null : stamp - lastTime);
             frames.Add(attemptTime);
             frames.Add(f.BreathPhase);
             frames.Add(f.GameId == null ? (bool?)null : f.AttentionActive);
@@ -118,8 +131,19 @@ namespace PulmoTrainer.Telemetry
             Measurement(frames, f);
             frames.End();
             lastFrame = c.Index;
-            lastTime = elapsed;
+            lastTime = stamp;
             Drain();
+        }
+
+        private double Anchor(int index, double now)
+        {
+            if (index == lastFrame) return lastTime;
+            if (index != anchorIndex)
+            {
+                anchorIndex = index;
+                anchorTime = now;
+            }
+            return anchorTime;
         }
 
         private void Drain()
@@ -128,7 +152,7 @@ namespace PulmoTrainer.Telemetry
             {
                 // A lifecycle callback may fire without a rendered frame. Never
                 // invent a camera sample or attach it to a different frame.
-                CommonFields(events, e.Context, e.Context.Index == lastFrame ? lastTime : e.Time);
+                CommonFields(events, e.Context, Anchor(e.Context.Index, e.Time));
                 events.Add(e.Time);
                 events.Add(e.Name);
                 events.Add(e.Target);
