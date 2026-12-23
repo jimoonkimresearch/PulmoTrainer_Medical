@@ -58,9 +58,17 @@ namespace PulmoTrainer.Telemetry
         {
             Run = new ClinicalRun(root);
             string folder = Run.Folder;
-            frames = new CsvRow(Path.Combine(folder, "frame_telemetry.csv"), Frames);
-            try { events = new CsvRow(Path.Combine(folder, "events.csv"), Events); }
-            catch { frames.Dispose(); throw; }
+            try
+            {
+                frames = new CsvRow(Path.Combine(folder, "frame_telemetry.csv"), Frames);
+                events = new CsvRow(Path.Combine(folder, "events.csv"), Events);
+            }
+            catch (Exception error)
+            {
+                Run.MarkFailure(error);
+                frames?.Dispose();
+                throw;
+            }
         }
 
         internal void Enqueue(in Context context, double now, string name, string target,
@@ -179,17 +187,19 @@ namespace PulmoTrainer.Telemetry
             pending.Clear();
         }
 
-        internal void Flush(bool includePending = true)
+        internal void Flush(bool includePending = true, bool durable = false)
         {
             if (includePending) Drain();
-            frames.Flush();
-            events.Flush();
+            frames.Flush(durable);
+            events.Flush(durable);
         }
 
         public void Dispose()
         {
-            try { Drain(); }
-            finally { try { frames.Dispose(); } finally { events.Dispose(); } }
+            // Successful shutdown explicitly flushed. Do not replay a partially
+            // written event batch after a failed write.
+            pending.Clear();
+            try { frames.Dispose(); } finally { events.Dispose(); }
         }
     }
 }

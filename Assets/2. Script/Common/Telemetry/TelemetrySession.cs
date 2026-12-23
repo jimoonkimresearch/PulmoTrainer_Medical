@@ -45,7 +45,7 @@ namespace PulmoTrainer.Telemetry
                 Emit("SessionStart");
                 files.Flush();
             }
-            catch { files.Dispose(); throw; }
+            catch (Exception error) { Abort(error); throw; }
         }
 
         private Context Snapshot() => new Context
@@ -170,6 +170,7 @@ namespace PulmoTrainer.Telemetry
                     files.Enqueue(Snapshot(), attemptStart, "TrainingStarted", target, "FirstAttempt", null, null);
                 }
                 files.Enqueue(Snapshot(), attemptStart, "AttemptStart", target, null, null, null);
+                if (nextAttempt == 1) files.Flush();
             }
             if (data.GameState != previous) Emit("GameStateChanged", previous: previous);
             string available = data.ActiveTarget != null && data.ActiveTarget.activeInHierarchy ? target : null;
@@ -252,13 +253,13 @@ namespace PulmoTrainer.Telemetry
             double now = Elapsed;
             files.Enqueue(Snapshot(), now, name, target, reason, null, null,
                 files.Run.SessionStartUtc == null ? (double?)null : now - trainingStart);
-            files.Flush();
+            files.Flush(durable: true);
             files.Run.Seal(state, reason);
         }
 
         internal void RecordFrame()
         {
-            if (lastFrame == Time.frameCount) return;
+            if (paused || lastFrame == Time.frameCount) return;
             EnsureScene();
             lastFrame = Time.frameCount;
             if (source is MonoBehaviour behaviour && behaviour == null)
@@ -295,7 +296,15 @@ namespace PulmoTrainer.Telemetry
                 Gaze.ResetContinuity();
                 files.Enqueue(Snapshot(), now, "AppResumed", target, null, null, null, now - pauseStart);
             }
-            files.Flush();
+            files.Flush(durable: paused);
+        }
+
+        internal void Abort(Exception error)
+        {
+            files.Run.MarkFailure(error);
+            if (closing) return;
+            closing = true;
+            try { files.Dispose(); } catch (Exception) { /* Preserve the initial failure. */ }
         }
 
         public void Dispose() => Close("AppQuit");
@@ -315,7 +324,7 @@ namespace PulmoTrainer.Telemetry
                 }
                 if (sceneHandle.HasValue) ExitScene(sceneHandle.Value);
                 Emit("SessionEnd", files.Run.State);
-                files.Flush();
+                files.Flush(durable: true);
             }
             finally { files.Dispose(); }
         }

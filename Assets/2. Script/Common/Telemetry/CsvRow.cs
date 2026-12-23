@@ -96,7 +96,11 @@ namespace PulmoTrainer.Telemetry
             count = length = 0;
         }
 
-        internal void Flush() => writer.Flush();
+        internal void Flush(bool durable = false)
+        {
+            writer.Flush();
+            if (durable) ((FileStream)writer.BaseStream).Flush(true);
+        }
         public void Dispose() => writer.Dispose();
     }
 }

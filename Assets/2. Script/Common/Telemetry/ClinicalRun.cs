@@ -87,6 +87,22 @@ namespace PulmoTrainer.Telemetry
             SessionStartUtc ??= Utc();
         }
 
+        internal void MarkFailure(Exception error)
+        {
+            // Either operation can also fail if storage has filled up.
+            try
+            {
+                using var marker = new FileStream(Path.Combine(Folder, "recording.failed"),
+                    FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                byte[] details = Encoding.UTF8.GetBytes(Utc() + " " + error.GetType().Name);
+                marker.Write(details, 0, details.Length);
+                marker.Flush(true);
+            }
+            catch (Exception) { /* The recorder also reports to logcat and the device. */ }
+            try { Seal("Failed", "RecordingFailure"); }
+            catch (Exception) { /* No final marker is treated as unconfirmed. */ }
+        }
+
         internal void Seal(string state, string reason)
         {
             if (State != null) return;
