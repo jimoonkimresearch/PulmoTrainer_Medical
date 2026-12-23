@@ -8,7 +8,7 @@ namespace PulmoTrainer.Telemetry
 {
     internal sealed class TelemetrySession : IDisposable
     {
-        internal PressureTelemetrySource Pressure { get; } = new PressureTelemetrySource();
+        internal PressureTelemetrySource Pressure { get; }
         internal GazeTelemetrySource Gaze { get; } = new GazeTelemetrySource();
         private readonly Stopwatch clock = Stopwatch.StartNew();
         internal double Elapsed => clock.Elapsed.TotalSeconds;
@@ -31,8 +31,9 @@ namespace PulmoTrainer.Telemetry
         private Context terminal;
         private double terminalDuration;
 
-        internal TelemetrySession(string root, float flushInterval)
+        internal TelemetrySession(string root, float flushInterval, double staleAfterSeconds = 1.0)
         {
+            Pressure = new PressureTelemetrySource(staleAfterSeconds);
             interval = flushInterval;
             nextFlush = interval;
             files = new TelemetryFiles(root);

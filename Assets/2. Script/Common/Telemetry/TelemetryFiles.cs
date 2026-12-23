@@ -8,7 +8,7 @@ namespace PulmoTrainer.Telemetry
     // they also get the matching frame timestamp, without backfilling any labels.
     internal sealed class TelemetryFiles : IDisposable
     {
-        private const string Version = "1.0";
+        private const string Version = "2.0";
         private const string Common = "sessionId,schemaVersion,appVersion,frameIndex,elapsedTimeSec," +
             "sceneId,gameId,stageIndex,attemptId,gameState,activeTaskTargetId";
         private const string Frames = Common + ",deltaTimeSec,attemptElapsedTimeSec,breathPhase,taskWindowActive," +

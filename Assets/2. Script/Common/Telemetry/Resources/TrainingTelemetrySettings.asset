@@ -12,5 +12,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 39c0993adc654af19351debb98859b07, type: 3}
   m_Name: TrainingTelemetrySettings
   m_EditorClassIdentifier: CommonAD::PulmoTrainer.Telemetry.TelemetrySettings
-  recordTelemetry: 0
+  recordTelemetry: 1
   flushIntervalSeconds: 2
+  pressureStaleAfterSeconds: 1

@@ -26,10 +26,10 @@ namespace PulmoTrainer.Telemetry
             return name;
         }
 
-        internal static void Start(string root, float interval)
+        internal static void Start(string root, float interval, double staleAfterSeconds = 1.0)
         {
             if (Enabled) return;
-            try { session = new TelemetrySession(root, interval); }
+            try { session = new TelemetrySession(root, interval, staleAfterSeconds); }
             catch (Exception e) { Fail(e); }
         }
 
