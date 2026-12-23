@@ -144,7 +144,7 @@ public class GameManager : MonoBehaviour
         calibratedExhaleCapacity = calibration.ExhaleCapacity;
         calibratedExhalePressure = calibration.ExhalePressure;
         calibratedFev1 = calibration.Fev1;
-        Telemetry.Pressure?.CalibrationApplied(this);
+        Telemetry.CalibrationApplied(this);
     }
 
     public void LoadGameData()
@@ -344,6 +344,7 @@ public class GameManager : MonoBehaviour
         if (trainingEndRequested) return;
         trainingEndRequested = true;
         EnsureTrainingEndSequence();
+        Telemetry.CompleteTraining();
         trainingEndSequence.Begin();
     }
 

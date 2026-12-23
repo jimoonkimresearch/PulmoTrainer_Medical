@@ -103,6 +103,18 @@ namespace PulmoTrainer.Telemetry
             catch (Exception e) { Fail(e); }
         }
 
+        internal static void CalibrationApplied(GameManager manager)
+        {
+            try { session?.CalibrationApplied(manager); }
+            catch (Exception e) { Fail(e); }
+        }
+
+        internal static void CompleteTraining()
+        {
+            try { session?.CompleteTraining(); }
+            catch (Exception e) { Fail(e); }
+        }
+
         internal static void GazeEvent(string eventName, string targetId, string reason = null)
             => session?.GazeEvent(eventName, targetId, reason);
     }

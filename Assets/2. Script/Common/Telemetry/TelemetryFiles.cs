@@ -19,7 +19,9 @@ namespace PulmoTrainer.Telemetry
             "attemptedSetCount,DoseProgress,activeFoodTargetId,foodIntakeProgress,completedTargetCount," +
             "measurementPhase,measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak";
         private const string Events = Common + ",eventTimeSec,eventType,targetId,reason,result,previousGameState," +
-            "measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak";
+            "measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak," +
+            "durationSec,clearTimeSec,calibratedMaxInhalePressure,calibratedMaxExhalePressure," +
+            "calibratedInhaleCapacity,calibratedExhaleCapacity,calibratedFev1";
 
         internal struct Context
         {
@@ -37,6 +39,9 @@ namespace PulmoTrainer.Telemetry
             internal double Time;
             internal string Name, Target, Reason, Previous;
             internal float? Result;
+            internal double? Duration;
+            internal float? ClearTime;
+            internal Calibration.BreathCalibration? Calibration;
         }
 
         internal ClinicalRun Run { get; }
@@ -59,10 +64,12 @@ namespace PulmoTrainer.Telemetry
         }
 
         internal void Enqueue(in Context context, double now, string name, string target,
-            string reason, float? result, string previous)
+            string reason, float? result, string previous, double? duration = null,
+            float? clearTime = null, Calibration.BreathCalibration? calibration = null)
         {
             pending.Add(new Entry { Context = context, Name = name, Time = now, Target = target,
-                Reason = reason, Result = result, Previous = previous });
+                Reason = reason, Result = result, Previous = previous, Duration = duration,
+                ClearTime = clearTime, Calibration = calibration });
         }
 
         private void CommonFields(CsvRow row, in Context c, double stamp)
@@ -160,6 +167,13 @@ namespace PulmoTrainer.Telemetry
                 events.Add(e.Result);
                 events.Add(e.Previous);
                 Measurement(events, e.Context.Data);
+                events.Add(e.Duration);
+                events.Add(e.ClearTime);
+                events.Add(e.Calibration?.InhalePressure);
+                events.Add(e.Calibration?.ExhalePressure);
+                events.Add(e.Calibration?.InhaleCapacity);
+                events.Add(e.Calibration?.ExhaleCapacity);
+                events.Add(e.Calibration?.Fev1);
                 events.End();
             }
             pending.Clear();
