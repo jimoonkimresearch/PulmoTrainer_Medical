@@ -8,7 +8,7 @@ namespace PulmoTrainer.Telemetry
 {
     internal sealed class TelemetrySession : IDisposable
     {
-        internal PressureTelemetrySource Pressure { get; } = new PressureTelemetrySource();
+        internal PressureTelemetrySource Pressure { get; }
         internal GazeTelemetrySource Gaze { get; } = new GazeTelemetrySource();
         private readonly Stopwatch clock = Stopwatch.StartNew();
         internal double Elapsed => clock.Elapsed.TotalSeconds;
@@ -30,18 +30,28 @@ namespace PulmoTrainer.Telemetry
         private int terminalFrame = -1;
         private Context terminal;
         private double terminalDuration;
+        private readonly TrainingProgress progress = new TrainingProgress();
+        private double phaseStart, trainingStart, pauseStart;
+        private bool paused, closing;
 
-        internal TelemetrySession(string root, float flushInterval)
+        internal TelemetrySession(string root, float flushInterval, double staleAfterSeconds = 1.0)
         {
+            Pressure = new PressureTelemetrySource(staleAfterSeconds);
             interval = flushInterval;
             nextFlush = interval;
             files = new TelemetryFiles(root);
-            Emit("SessionStart");
+            try
+            {
+                Emit("SessionStart");
+                files.Flush();
+            }
+            catch (Exception error) { Abort(error); throw; }
         }
 
         private Context Snapshot() => new Context
         {
-            Index = Time.frameCount, Scene = sceneName, Attempt = attempt, Target = target, Data = current
+            Index = Time.frameCount, Scene = sceneName, Attempt = attempt, Target = target, Data = current,
+            TrainingStart = files.Run.SessionStartUtc
         };
 
         private void Emit(string name, string reason = null, float? result = null, string previous = null)
@@ -123,9 +133,15 @@ namespace PulmoTrainer.Telemetry
         private void SetPhase(string next)
         {
             if (phase == next) return;
-            if (phase != null) Emit(phase == "Inhale" ? "InhaleEnd" : "ExhaleEnd");
+            double now = Elapsed;
+            if (phase != null)
+                files.Enqueue(Snapshot(), now, phase == "Inhale" ? "InhaleEnd" : "ExhaleEnd",
+                    target, null, null, null, now - phaseStart);
             phase = next;
-            if (phase != null) Emit(phase == "Inhale" ? "InhaleStart" : "ExhaleStart");
+            phaseStart = now;
+            if (phase != null)
+                files.Enqueue(Snapshot(), now, phase == "Inhale" ? "InhaleStart" : "ExhaleStart",
+                    target, null, null, null);
         }
 
         internal void Observe(ITrainingSource owner, bool begin = false)
@@ -147,7 +163,14 @@ namespace PulmoTrainer.Telemetry
                 attemptStart = Elapsed;
                 terminalFrame = -1;
                 Gaze.ResetAttempt();
-                Emit("AttemptStart");
+                if (files.Run.SessionStartUtc == null)
+                {
+                    files.Run.BeginTraining();
+                    trainingStart = attemptStart;
+                    files.Enqueue(Snapshot(), attemptStart, "TrainingStarted", target, "FirstAttempt", null, null);
+                }
+                files.Enqueue(Snapshot(), attemptStart, "AttemptStart", target, null, null, null);
+                if (nextAttempt == 1) files.Flush();
             }
             if (data.GameState != previous) Emit("GameStateChanged", previous: previous);
             string available = data.ActiveTarget != null && data.ActiveTarget.activeInHierarchy ? target : null;
@@ -175,9 +198,15 @@ namespace PulmoTrainer.Telemetry
             }
             terminalFrame = Time.frameCount;
             terminal = Snapshot();
-            terminalDuration = Elapsed - attemptStart;
-            Emit("AttemptEnd", reason);
-            if (!interrupted) Emit("AttemptResult", reason, result);
+            double now = Elapsed;
+            terminalDuration = now - attemptStart;
+            files.Enqueue(terminal, now, "AttemptEnd", target, reason, null, null, terminalDuration);
+            if (!interrupted)
+            {
+                Emit("AttemptResult", reason, result);
+                if (current.GameId == "BreathTest")
+                    progress.MeasurementEnded(current.StageIndex, reason);
+            }
             previousAttempt = attempt;
             previousTarget = target;
             attempt = null;
@@ -190,13 +219,60 @@ namespace PulmoTrainer.Telemetry
             var c = Snapshot();
             c.Attempt ??= previousAttempt;
             files.Enqueue(c, Elapsed, "ScoreFinalized", target ?? previousTarget, null, score, null);
+            if (c.Attempt.HasValue && progress.StageScored(current.GameId, current.StageIndex))
+            {
+                files.Enqueue(c, Elapsed, "GameCompleted", target ?? previousTarget, "FinalStageScored", score, null);
+                files.Flush();
+            }
+        }
+
+        internal void StageClearTime(ITrainingSource owner, float seconds)
+        {
+            if (!ReferenceEquals(owner, source)) return;
+            // The BreathTest finish handler is between its flag and its round
+            // increment here. Use the last observed stage, not a transient index.
+            var c = Snapshot();
+            c.Attempt ??= previousAttempt;
+            files.Enqueue(c, Elapsed, "StageClearTime", target ?? previousTarget, null, null, null,
+                clearTime: seconds);
+        }
+
+        internal void CalibrationApplied(GameManager manager)
+        {
+            if (manager == null || manager != GameManager.instance) return;
+            Pressure.CalibrationApplied(manager);
+            progress.AppliedCalibration();
+            var values = new Calibration.BreathCalibration(manager.maxIntake, manager.maxInhalePressure,
+                manager.maxFvc, manager.maxExhalePressure, manager.maxFev1);
+            files.Enqueue(Snapshot(), Elapsed, "CalibrationApplied", target, "BreathTest3", null, null,
+                calibration: values);
+            files.Flush();
+        }
+
+        internal void CompleteTraining()
+        {
+            if (files.Run.State != null) return;
+            bool assigned = files.Run.Number.HasValue;
+            bool confirmed = assigned && progress.IsVerified && !attempt.HasValue && GameManager.instance != null;
+            Seal(confirmed ? "Completed" : "Unconfirmed",
+                confirmed ? "TrainingCompleted" : "TrainingUnconfirmed",
+                confirmed ? "VerifiedSequence" : assigned ? "IncompleteEvidence" : "Unassigned");
+        }
+
+        private void Seal(string state, string name, string reason)
+        {
+            double now = Elapsed;
+            files.Enqueue(Snapshot(), now, name, target, reason, null, null,
+                files.Run.SessionStartUtc == null ? (double?)null : now - trainingStart);
+            files.Flush(durable: true);
+            files.Run.Seal(state, reason);
         }
 
         internal void RecordFrame()
         {
-            if (lastFrame == Time.frameCount) return;
-            lastFrame = Time.frameCount;
+            if (paused || lastFrame == Time.frameCount) return;
             EnsureScene();
+            lastFrame = Time.frameCount;
             if (source is MonoBehaviour behaviour && behaviour == null)
             {
                 EndStage("SourceDestroyed");
@@ -218,16 +294,48 @@ namespace PulmoTrainer.Telemetry
 
         internal void Pause(bool paused)
         {
-            if (paused) files.Flush();
-            else Gaze.ResetContinuity();
+            if (this.paused == paused) return;
+            this.paused = paused;
+            double now = Elapsed;
+            if (paused)
+            {
+                pauseStart = now;
+                files.Enqueue(Snapshot(), now, "AppPaused", target, null, null, null);
+            }
+            else
+            {
+                Gaze.ResetContinuity();
+                files.Enqueue(Snapshot(), now, "AppResumed", target, null, null, null, now - pauseStart);
+            }
+            files.Flush(durable: paused);
         }
 
-        public void Dispose()
+        internal void Abort(Exception error)
         {
+            files.Run.MarkFailure(error);
+            if (closing) return;
+            closing = true;
+            try { files.Dispose(); } catch (Exception) { /* Preserve the initial failure. */ }
+        }
+
+        public void Dispose() => Close("AppQuit");
+
+        internal void Close(string reason)
+        {
+            if (closing) return;
+            closing = true;
             try
             {
+                if (attempt.HasValue) CloseAttempt(reason, null, true);
+                if (files.Run.State == null)
+                {
+                    bool started = files.Run.SessionStartUtc != null;
+                    Seal(started ? "Interrupted" : "NotStarted",
+                        started ? "TrainingInterrupted" : "TrainingNotStarted", reason);
+                }
                 if (sceneHandle.HasValue) ExitScene(sceneHandle.Value);
-                Emit("SessionEnd");
+                Emit("SessionEnd", files.Run.State);
+                files.Flush(durable: true);
             }
             finally { files.Dispose(); }
         }

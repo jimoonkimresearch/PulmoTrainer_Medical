@@ -6,6 +6,7 @@ using System;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Linq;
+using PulmoTrainer.Telemetry;
 
 public class Logging : MonoBehaviour
 {
@@ -48,7 +49,28 @@ public class Logging : MonoBehaviour
     //안드로이드 로그
     //
     //
-    public void logPressure(string pressure)
+    private bool legacyWriteFailed;
+
+    public void logPressure(string pressure) => WriteLegacy(pressure, false);
+    public void logClearTime(string clearTime) => WriteLegacy(clearTime, true);
+
+    private void WriteLegacy(string value, bool clearTime)
+    {
+        if (!Telemetry.KeepLegacyTextLogs || legacyWriteFailed) return;
+        try
+        {
+            if (clearTime) WriteClearTime(value);
+            else WritePressure(value);
+        }
+        catch (Exception error)
+        {
+            legacyWriteFailed = true;
+            try { fs?.Dispose(); } catch (Exception) { }
+            Debug.LogError("[PulmoTelemetry] Legacy TXT write failed: " + error.GetType().Name);
+        }
+    }
+
+    private void WritePressure(string pressure)
     {
         //Debug.Log("logging");
         if (!System.IO.Directory.Exists(directory))
@@ -75,7 +97,7 @@ public class Logging : MonoBehaviour
             {
                 fs = new FileStream(directory + "/log" + count + ".txt", FileMode.CreateNew, FileAccess.Write);
             }
-            catch(IOException e)
+            catch (IOException)
             {
                 count++;
                 PlayerPrefs.SetInt("LogFileCount", count);
@@ -95,7 +117,7 @@ public class Logging : MonoBehaviour
             else if (float.Parse(pressure) > 1f)
                 logfrm += ("Exhaling," + pressure);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             logfrm += (", " + pressure);
         }
@@ -110,8 +132,9 @@ public class Logging : MonoBehaviour
     /// 
     /// </summary>
     /// <param name="clearTime">클리어타임(매 프레임마다 증가)</param>
-    public void logClearTime(string clearTime)
+    private void WriteClearTime(string clearTime)
     {
+        Directory.CreateDirectory(directory);
         //디렉토리에 파일이 없으면 만들고, 있으면 열어서 끝으로 이동.  
         if (!File.Exists(path))
         {
@@ -130,7 +153,7 @@ public class Logging : MonoBehaviour
             {
                 fs = new FileStream(directory + "/log" + count + ".txt", FileMode.CreateNew, FileAccess.Write);
             }
-            catch (IOException e)
+            catch (IOException)
             {
                 count++;
                 fs = new FileStream(directory + "/log" + count + ".txt", FileMode.CreateNew, FileAccess.Write);

@@ -321,6 +321,7 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
                     if (!isFinishScreen)
                     {
                         candleView.ScoreUI(candleOffedOnThisStage);
+                        Telemetry.StageClearTime(this, clearTime);
                         pressureLog?.logClearTime(clearTime.ToString());
                         vrUiManager.HideInhaleHud();
                         isFinishScreen = true;

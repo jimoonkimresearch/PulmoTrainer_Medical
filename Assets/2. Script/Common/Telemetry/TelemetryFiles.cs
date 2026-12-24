@@ -8,17 +8,20 @@ namespace PulmoTrainer.Telemetry
     // they also get the matching frame timestamp, without backfilling any labels.
     internal sealed class TelemetryFiles : IDisposable
     {
-        private const string Version = "1.0";
+        private const string Version = "2.0";
         private const string Common = "sessionId,schemaVersion,appVersion,frameIndex,elapsedTimeSec," +
-            "sceneId,gameId,stageIndex,attemptId,gameState,activeTaskTargetId";
-        private const string Frames = Common + ",deltaTimeSec,attemptElapsedTimeSec,breathPhase,taskWindowActive," +
+            "sceneId,gameId,stageIndex,attemptId,gameState,activeTaskTargetId," +
+            "participantCode,participantStatus,sessionNumber,sessionStartUtc,runStartUtc";
+        private const string Frames = Common + ",frameCaptureElapsedSec,deltaTimeSec,attemptElapsedTimeSec,breathPhase,taskWindowActive," +
             "trainingStatus," + PressureTelemetrySource.Columns + "," + GazeTelemetrySource.Columns +
             ",currentProgress,currentScore,targetValue,respiratoryDifficultyMultiplier,attentionDifficultyParameter," +
             "rocketHeight,performanceRatio,finalGoalHeight,riseSpeed,activeCandleSetId,extinguishedCount," +
             "attemptedSetCount,DoseProgress,activeFoodTargetId,foodIntakeProgress,completedTargetCount," +
             "measurementPhase,measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak";
         private const string Events = Common + ",eventTimeSec,eventType,targetId,reason,result,previousGameState," +
-            "measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak";
+            "measurementRound,inhaleSum,exhaleSum,fev1,inhalePeak,exhalePeak," +
+            "durationSec,clearTimeSec,calibratedMaxInhalePressure,calibratedMaxExhalePressure," +
+            "calibratedInhaleCapacity,calibratedExhaleCapacity,calibratedFev1";
 
         internal struct Context
         {
@@ -26,6 +29,7 @@ namespace PulmoTrainer.Telemetry
             internal string Scene;
             internal int? Attempt;
             internal string Target;
+            internal string TrainingStart;
             internal TrainingFrame Data;
         }
 
@@ -35,35 +39,50 @@ namespace PulmoTrainer.Telemetry
             internal double Time;
             internal string Name, Target, Reason, Previous;
             internal float? Result;
+            internal double? Duration;
+            internal float? ClearTime;
+            internal Calibration.BreathCalibration? Calibration;
         }
 
-        private readonly string sessionId = Guid.NewGuid().ToString("N");
+        internal ClinicalRun Run { get; }
         private readonly string version = UnityEngine.Application.version;
         private readonly CsvRow frames;
         private readonly CsvRow events;
         private readonly List<Entry> pending = new List<Entry>(16);
         private int lastFrame = -1;
         private double lastTime;
+        private int anchorIndex = -1;
+        private double anchorTime;
 
         internal TelemetryFiles(string root)
         {
-            string folder = Path.Combine(root, "Telemetry", sessionId);
-            Directory.CreateDirectory(folder);
-            frames = new CsvRow(Path.Combine(folder, "frame_telemetry.csv"), Frames);
-            try { events = new CsvRow(Path.Combine(folder, "events.csv"), Events); }
-            catch { frames.Dispose(); throw; }
+            Run = new ClinicalRun(root);
+            string folder = Run.Folder;
+            try
+            {
+                frames = new CsvRow(Path.Combine(folder, "frame_telemetry.csv"), Frames);
+                events = new CsvRow(Path.Combine(folder, "events.csv"), Events);
+            }
+            catch (Exception error)
+            {
+                Run.MarkFailure(error);
+                frames?.Dispose();
+                throw;
+            }
         }
 
         internal void Enqueue(in Context context, double now, string name, string target,
-            string reason, float? result, string previous)
+            string reason, float? result, string previous, double? duration = null,
+            float? clearTime = null, Calibration.BreathCalibration? calibration = null)
         {
             pending.Add(new Entry { Context = context, Name = name, Time = now, Target = target,
-                Reason = reason, Result = result, Previous = previous });
+                Reason = reason, Result = result, Previous = previous, Duration = duration,
+                ClearTime = clearTime, Calibration = calibration });
         }
 
         private void CommonFields(CsvRow row, in Context c, double stamp)
         {
-            row.Add(sessionId);
+            row.Add(Run.Id);
             row.Add(Version);
             row.Add(version);
             row.Add(c.Index);
@@ -74,6 +93,11 @@ namespace PulmoTrainer.Telemetry
             row.Add(c.Attempt);
             row.Add(c.Data.GameState);
             row.Add(c.Target);
+            row.Add(Run.Participant);
+            row.Add(Run.Assignment);
+            row.Add(Run.Number);
+            row.Add(c.TrainingStart);
+            row.Add(Run.RunStartUtc);
         }
 
         private static void Measurement(CsvRow row, in TrainingFrame f)
@@ -90,8 +114,12 @@ namespace PulmoTrainer.Telemetry
             PressureTelemetrySource pressure, GazeTelemetrySource gaze)
         {
             var f = c.Data;
-            CommonFields(frames, c, elapsed);
-            frames.Add(lastFrame < 0 ? (double?)null : elapsed - lastTime);
+            // A pause/critical transition can force a flush prior to LateUpdate.
+            // Preserve the same join timestamp and keep the actual capture time too.
+            double stamp = Anchor(c.Index, elapsed);
+            CommonFields(frames, c, stamp);
+            frames.Add(elapsed);
+            frames.Add(lastFrame < 0 ? (double?)null : stamp - lastTime);
             frames.Add(attemptTime);
             frames.Add(f.BreathPhase);
             frames.Add(f.GameId == null ? (bool?)null : f.AttentionActive);
@@ -118,8 +146,19 @@ namespace PulmoTrainer.Telemetry
             Measurement(frames, f);
             frames.End();
             lastFrame = c.Index;
-            lastTime = elapsed;
+            lastTime = stamp;
             Drain();
+        }
+
+        private double Anchor(int index, double now)
+        {
+            if (index == lastFrame) return lastTime;
+            if (index != anchorIndex)
+            {
+                anchorIndex = index;
+                anchorTime = now;
+            }
+            return anchorTime;
         }
 
         private void Drain()
@@ -128,7 +167,7 @@ namespace PulmoTrainer.Telemetry
             {
                 // A lifecycle callback may fire without a rendered frame. Never
                 // invent a camera sample or attach it to a different frame.
-                CommonFields(events, e.Context, e.Context.Index == lastFrame ? lastTime : e.Time);
+                CommonFields(events, e.Context, Anchor(e.Context.Index, e.Time));
                 events.Add(e.Time);
                 events.Add(e.Name);
                 events.Add(e.Target);
@@ -136,22 +175,31 @@ namespace PulmoTrainer.Telemetry
                 events.Add(e.Result);
                 events.Add(e.Previous);
                 Measurement(events, e.Context.Data);
+                events.Add(e.Duration);
+                events.Add(e.ClearTime);
+                events.Add(e.Calibration?.InhalePressure);
+                events.Add(e.Calibration?.ExhalePressure);
+                events.Add(e.Calibration?.InhaleCapacity);
+                events.Add(e.Calibration?.ExhaleCapacity);
+                events.Add(e.Calibration?.Fev1);
                 events.End();
             }
             pending.Clear();
         }
 
-        internal void Flush(bool includePending = true)
+        internal void Flush(bool includePending = true, bool durable = false)
         {
             if (includePending) Drain();
-            frames.Flush();
-            events.Flush();
+            frames.Flush(durable);
+            events.Flush(durable);
         }
 
         public void Dispose()
         {
-            try { Drain(); }
-            finally { try { frames.Dispose(); } finally { events.Dispose(); } }
+            // Successful shutdown explicitly flushed. Do not replay a partially
+            // written event batch after a failed write.
+            pending.Clear();
+            try { frames.Dispose(); } finally { events.Dispose(); }
         }
     }
 }

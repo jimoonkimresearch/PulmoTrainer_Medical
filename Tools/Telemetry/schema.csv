@@ -1,36 +1,47 @@
 file,column,unit,meaning,missing_when
-frame_telemetry.csv,sessionId,id,기록 시작마다 발급하는 임의 GUID. 참여자 식별자가 아니며 두 파일의 공통 키,항상 기록
+frame_telemetry.csv,sessionId,id,앱 실행마다 변경되는 GUID. 동일 회기의 재실행도 새 값,항상 기록
 frame_telemetry.csv,schemaVersion,version,프레임과 이벤트의 공통 열 정의 버전,항상 기록
 frame_telemetry.csv,appVersion,version,실행 중인 앱의 Unity Application.version,앱 버전 미설정
 frame_telemetry.csv,frameIndex,frame,Unity Time.frameCount. 세션 내 프레임 행은 한 번만 기록하며 0부터 연속일 필요는 없음,항상 기록
-frame_telemetry.csv,elapsedTimeSec,s,세션 시작 기준 단조 시계의 프레임 관측 시각. 시스템 시각과 독립,항상 기록
+frame_telemetry.csv,elapsedTimeSec,s,실행 시작부터 프레임 공통 단조 시각. 같은 프레임에서 먼저 저장한 경우 최초 저장 시 고정한 기준시각,항상 기록
 frame_telemetry.csv,sceneId,name,활성 Unity 씬 이름. 타겟 ID 해석 시 함께 사용,씬 진입 전 또는 종료 후
 frame_telemetry.csv,gameId,enum,Tutorial / BreathTest / Rocket / Candle / Inhaler,게임 상태 제공자 없음
 frame_telemetry.csv,stageIndex,index,BreathTest는 측정 회차 1~3. Rocket·Candle·Inhaler는 현재 스테이지 1~5,Tutorial 또는 스테이지 없음
 frame_telemetry.csv,attemptId,id,세션 내 1부터 증가하는 호흡 시도 번호. 종료 프레임까지 포함. 결과는 sessionId와 attemptId로 사후 연결,시도 범위 밖
 frame_telemetry.csv,gameState,enum,해당 게임 상태 열거형의 원래 이름. 종료 프레임은 종료 시점의 상태를 보존할 수 있음,게임 상태 제공자 없음
 frame_telemetry.csv,activeTaskTargetId,id,게임이 지정한 과제 대상. 현재 선택과 독립. 씬 안에서 오브젝트명 또는 태그와 루트명 해시·자식 순번 경로로 식별,과제 미지정 또는 오브젝트 소멸
-frame_telemetry.csv,deltaTimeSec,s,직전 기록 프레임과의 단조 시각 차이. 일시 정지와 씬 전환 구간 포함,세션 첫 프레임
+frame_telemetry.csv,participantCode,id,기기별 participant.txt의 연구용 코드. 앱 시작 시 고정,미배정 또는 형식 오류
+frame_telemetry.csv,participantStatus,enum,Assigned / Missing / Invalid,항상 기록
+frame_telemetry.csv,sessionNumber,index,해당 기기·코드의 직전 완료 회기 번호+1. 미완료 재실행은 같은 번호,코드가 유효하지 않음
+frame_telemetry.csv,sessionStartUtc,ISO-8601 UTC,첫 실제 호흡 시도 TrainingStarted 시점의 기기 절대시각. 이후 모든 행에 고정. 실행 조인은 sessionId,훈련 시작 전 또는 미시작
+frame_telemetry.csv,runStartUtc,ISO-8601 UTC,기록기 초기화 시 기기 절대시각. 단조 시간과 구분,항상 기록
+frame_telemetry.csv,frameCaptureElapsedSec,s,실제 LateUpdate 관측 단조 시각. 표본 나이·시선 미분 시간축,항상 기록
+frame_telemetry.csv,deltaTimeSec,s,직전 프레임과의 elapsedTimeSec 차. 실제 관찰 간격은 frameCaptureElapsedSec 차 사용,세션 첫 프레임
 frame_telemetry.csv,attemptElapsedTimeSec,s,해당 시도 시작 이후 실제 경과시간. 종료 프레임은 시도 종료까지,시도 범위 밖
 frame_telemetry.csv,breathPhase,enum,게임이 처리 중인 Inhale 또는 Exhale. 단순한 압력 부호 분류와 다를 수 있음,대기·안내·측정 후 비행 등 호흡 처리 단계가 아님
 frame_telemetry.csv,taskWindowActive,bool,게임이 주의 관측을 허용하는 탐색·과제 구간. 1=허용·0=비활성. 실제 추적 여부와 구분,게임 상태 제공자 없음
 frame_telemetry.csv,trainingStatus,enum,Attempt=시도 중 또는 종료 프레임 / OutsideAttempt=시도 밖 / NoSource=게임 상태 제공자 없음,항상 기록
-frame_telemetry.csv,inputSource,enum,BLE 또는 EditorSimulation. 유효한 입력이 없으면 None,항상 기록
-frame_telemetry.csv,rawPressure,sensor,전달된 원래 압력값. 흡기 음수·호기 양수·실제 중립 0. 물리 단위 미확정,pressureSampleValid=0
+frame_telemetry.csv,inputSource,enum,BLE / EditorSimulation / None=원시 샘플 없음. 유효 여부는 pressureSampleValid 참조,항상 기록
+frame_telemetry.csv,rawPressure,Pa|SimulationUnit,임상 BLE 규격 Pa / 모의 입력 SimulationUnit. 흡기 음수·호기 양수·중립 0. 오래되거나 거부 직전의 보유값도 보존,대응되는 수신 표본 없음
 frame_telemetry.csv,normalizedPressure,ratio,원시값 ÷ 해당 방향의 개인 최대압 절댓값. 부호 유지·범위 제한 없음,pressureSampleValid=0 또는 개인 보정 전·분모 무효
-frame_telemetry.csv,pressureSampleValid,bool,1=출처와 전달값을 확인한 유효 샘플 / 0=없음·대체값·불일치. 새 샘플 여부는 순번 확인,항상 기록
-frame_telemetry.csv,pressureSampleStatus,enum,Observed=게임 상태 루프에서 확인 / DeliveredOnly=전달값만 확인 / NoDelivery=전달 없음 / NoValidPacket=유효 패킷 없음 / PacketMismatch=수신·전달 불일치 / ReceiverMismatch=전달·읽기 불일치 / InvalidSimulation=비정상 모의 입력,항상 기록
-frame_telemetry.csv,pressureSampleSequence,index,세션 내 유효 BLE 수신·모의 생성마다 증가. 같은 번호는 재사용. 프레임 사이 덮어쓴 샘플은 순번이 건너뛸 수 있음,pressureSampleValid=0
-frame_telemetry.csv,pressureSampleElapsedSec,s,세션 시작부터 BLE 관리 코드 콜백 또는 모의 입력 생성까지. 장비·무선 수신 시각은 제공되지 않음,pressureSampleValid=0
-frame_telemetry.csv,pressureDispatchElapsedSec,s,세션 시작부터 해당 샘플을 게임에 전달한 시점까지. 같은 샘플 재전달 가능,pressureSampleValid=0
-frame_telemetry.csv,pressureReadElapsedSec,s,세션 시작부터 게임 상태 루프가 해당 전달값을 관측한 시점까지,pressureSampleValid=0 또는 DeliveredOnly
-frame_telemetry.csv,pressureSampleAgeSec,s,프레임 elapsedTimeSec − pressureSampleElapsedSec. 반복 사용된 샘플도 최초 수신 기준,pressureSampleValid=0
+frame_telemetry.csv,pressureSampleValid,bool,1=출처·전달이 일치하며 유효시간 내이고 거부되지 않은 표본. 0=미수신·대체·불일치·거부·오래됨,항상 기록
+frame_telemetry.csv,pressureSampleStatus,enum,Observed=게임 상태 루프에서 확인 / DeliveredOnly=전달값만 확인 / NoDelivery=전달 없음 / NoValidPacket=유효 패킷 없음 / PacketMismatch=수신·전달 불일치 / ReceiverMismatch=전달·읽기 불일치 / InvalidSimulation=비정상 모의 입력 / Disconnected=연결 끊김 / InvalidLength=4바이트 미만 / InvalidFloat=비유한 값 / Stale=기한 초과. 다른 오류가 우선,항상 기록
+frame_telemetry.csv,pressureSampleSequence,index,세션 내 유효 BLE 수신·모의 생성마다 증가. 같은 번호는 재사용. 프레임 사이 덮어쓴 샘플은 순번이 건너뛸 수 있음,대응되는 수신 표본 없음
+frame_telemetry.csv,pressureSampleElapsedSec,s,세션 시작부터 BLE 관리 코드 콜백 또는 모의 입력 생성까지. 장비·무선 수신 시각은 제공되지 않음,대응되는 수신 표본 없음
+frame_telemetry.csv,pressureDispatchElapsedSec,s,세션 시작부터 해당 샘플을 게임에 전달한 시점까지. 같은 샘플 재전달 가능,전달 없음
+frame_telemetry.csv,pressureReadElapsedSec,s,세션 시작부터 게임 상태 루프가 해당 전달값을 관측한 시점까지,게임의 조회 없음
+frame_telemetry.csv,pressureSampleAgeSec,s,프레임 frameCaptureElapsedSec − pressureSampleElapsedSec. 반복 사용된 샘플도 최초 수신 기준,대응되는 수신 표본 없음
 frame_telemetry.csv,calibrationSource,enum,BreathTest3=3회 평균 적용 / Configured=기존 설정값 / Unavailable=GameManager 없음. 아래 보정 열은 설정값도 포함,항상 기록
-frame_telemetry.csv,calibratedMaxInhalePressure,sensor,현재 흡기 최대압 기준. 개인 보정 후 회차별 음의 최저값 평균,GameManager 없음 또는 비유한 값
-frame_telemetry.csv,calibratedMaxExhalePressure,sensor,현재 호기 최대압 기준. 개인 보정 후 회차별 양의 최고값 평균,GameManager 없음 또는 비유한 값
-frame_telemetry.csv,calibratedInhaleCapacity,sensor-sum,흡기 압력 프레임 합의 기준값. 개인 보정 후 3회 평균. 물리 부피가 아님,GameManager 없음 또는 비유한 값
-frame_telemetry.csv,calibratedExhaleCapacity,sensor-sum,호기 압력 프레임 합의 기준값인 maxFvc. 개인 보정 후 3회 평균. 물리 부피가 아님,GameManager 없음 또는 비유한 값
-frame_telemetry.csv,calibratedFev1,sensor-sum,호기 첫 1초 미만 압력 프레임 합의 기준값인 maxFev1. 개인 보정 후 3회 평균. 물리 부피가 아님,GameManager 없음 또는 비유한 값
+frame_telemetry.csv,calibratedMaxInhalePressure,Pa|SimulationUnit,현재 흡기 최대압 기준. 개인 보정 후 회차별 음의 최저값 평균,GameManager 없음 또는 비유한 값
+frame_telemetry.csv,calibratedMaxExhalePressure,Pa|SimulationUnit,현재 호기 최대압 기준. 개인 보정 후 회차별 양의 최고값 평균,GameManager 없음 또는 비유한 값
+frame_telemetry.csv,calibratedInhaleCapacity,Pa-sum|SimulationUnit-sum,흡기 압력 프레임 합의 기준값. 개인 보정 후 3회 평균. 물리 부피가 아님,GameManager 없음 또는 비유한 값
+frame_telemetry.csv,calibratedExhaleCapacity,Pa-sum|SimulationUnit-sum,호기 압력 프레임 합의 기준값인 maxFvc. 개인 보정 후 3회 평균. 물리 부피가 아님,GameManager 없음 또는 비유한 값
+frame_telemetry.csv,calibratedFev1,Pa-sum|SimulationUnit-sum,호기 첫 1초 미만 압력 프레임 합의 기준값인 maxFev1. 개인 보정 후 3회 평균. 물리 부피가 아님,GameManager 없음 또는 비유한 값
+frame_telemetry.csv,pressureUnit,enum,BLE=Pa(임상 펌웨어 규격) / EditorSimulation=SimulationUnit. 패킷에는 단위 필드 없음,원시 표본 없음
+frame_telemetry.csv,pressureSampleReused,bool,직전 원시값 보유 프레임과 같은 샘플 번호면 1. 값의 동일 여부와 별개,원시 표본 없음
+frame_telemetry.csv,pressureSampleStale,bool,표본 나이가 설정 상한을 초과하면 1. 게임 입력에는 영향 없음,원시 표본 없음
+frame_telemetry.csv,pressureStaleAfterSec,s,해당 실행의 오래된 표본 판정 상한,항상 기록
+frame_telemetry.csv,pressureRejectedPacketCount,count,해당 실행에서 길이 또는 float 오류로 거부된 압력 패킷 누적 횟수,항상 기록
 frame_telemetry.csv,cameraAvailable,bool,1=활성 선택 카메라 또는 Main Camera의 자세 관측 가능 / 0=카메라 없음,항상 기록
 frame_telemetry.csv,cameraPositionX,Unity-unit,카메라 월드 위치 X 성분,cameraAvailable=0
 frame_telemetry.csv,cameraPositionY,Unity-unit,카메라 월드 위치 Y 성분,cameraAvailable=0
@@ -104,31 +115,43 @@ frame_telemetry.csv,foodIntakeProgress,ratio,Inhaler 현재 음식의 누적 입
 frame_telemetry.csv,completedTargetCount,count,Inhaler 완료한 음식 수. 스테이지 전환 후에도 유지되는 누적값,Inhaler 이외
 frame_telemetry.csv,measurementPhase,enum,BreathTest의 Guide / Ready / Inhale / Exhale / PostBreathFlight / Finish. Tutorial 단계는 gameState 참조,BreathTest 이외
 frame_telemetry.csv,measurementRound,index,BreathTest 측정 회차 1~3. 결과도 해당 회차에 귀속,BreathTest 외 또는 유효 회차 없음
-frame_telemetry.csv,inhaleSum,sensor-sum,BreathTest 이번 회차 흡기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-frame_telemetry.csv,exhaleSum,sensor-sum,BreathTest 이번 회차 호기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-frame_telemetry.csv,fev1,sensor-sum,BreathTest 이번 회차 호기 경과 1초 미만의 원시 압력 프레임 합. 물리 부피가 아님,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-frame_telemetry.csv,inhalePeak,sensor,BreathTest 이번 회차 게임이 누적한 흡기 최저 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-frame_telemetry.csv,exhalePeak,sensor,BreathTest 이번 회차 게임이 누적한 호기 최고 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-events.csv,sessionId,id,기록 시작마다 발급하는 임의 GUID. 참여자 식별자가 아니며 두 파일의 공통 키,항상 기록
+frame_telemetry.csv,inhaleSum,Pa-sum|SimulationUnit-sum,BreathTest 이번 회차 흡기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+frame_telemetry.csv,exhaleSum,Pa-sum|SimulationUnit-sum,BreathTest 이번 회차 호기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+frame_telemetry.csv,fev1,Pa-sum|SimulationUnit-sum,BreathTest 이번 회차 호기 경과 1초 미만의 원시 압력 프레임 합. 물리 부피가 아님,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+frame_telemetry.csv,inhalePeak,Pa|SimulationUnit,BreathTest 이번 회차 게임이 누적한 흡기 최저 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+frame_telemetry.csv,exhalePeak,Pa|SimulationUnit,BreathTest 이번 회차 게임이 누적한 호기 최고 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,sessionId,id,앱 실행마다 변경되는 GUID. 동일 회기의 재실행도 새 값,항상 기록
 events.csv,schemaVersion,version,프레임과 이벤트의 공통 열 정의 버전,항상 기록
 events.csv,appVersion,version,실행 중인 앱의 Unity Application.version,앱 버전 미설정
 events.csv,frameIndex,frame,이벤트가 관측된 Unity 프레임 번호. sessionId와 함께 연결. 한 프레임에 여러 이벤트가 있고 전환·종료 행은 대응 프레임이 없을 수 있음,항상 기록
-events.csv,elapsedTimeSec,s,동일 프레임과 공유하는 세션 단조 시각. 프레임 기록 전 별도 저장한 이벤트는 eventTimeSec 사용,항상 기록
+events.csv,elapsedTimeSec,s,실행 시작부터 프레임 공통 단조 시각. 같은 프레임에서 먼저 저장한 경우 최초 저장 시 고정한 기준시각,항상 기록
 events.csv,sceneId,name,활성 Unity 씬 이름. 타겟 ID 해석 시 함께 사용,씬 진입 전 또는 종료 후
 events.csv,gameId,enum,Tutorial / BreathTest / Rocket / Candle / Inhaler,게임 상태 제공자 없음
 events.csv,stageIndex,index,BreathTest는 측정 회차 1~3. Rocket·Candle·Inhaler는 현재 스테이지 1~5,Tutorial 또는 스테이지 없음
 events.csv,attemptId,id,시도별 세션 내 식별자. ScoreFinalized는 마지막 시도와 연결될 수 있으나 스테이지 결과는 gameId·stageIndex와 함께 해석,관련 시도 없음
 events.csv,gameState,enum,이벤트 발생 당시 게임 상태. 같은 프레임의 최종 상태와 다를 수 있음,게임 상태 제공자 없음
 events.csv,activeTaskTargetId,id,게임이 지정한 과제 대상. 현재 선택과 독립. 씬 안에서 오브젝트명 또는 태그와 루트명 해시·자식 순번 경로로 식별,과제 미지정 또는 오브젝트 소멸
+events.csv,participantCode,id,기기별 participant.txt의 연구용 코드. 앱 시작 시 고정,미배정 또는 형식 오류
+events.csv,participantStatus,enum,Assigned / Missing / Invalid,항상 기록
+events.csv,sessionNumber,index,해당 기기·코드의 직전 완료 회기 번호+1. 미완료 재실행은 같은 번호,코드가 유효하지 않음
+events.csv,sessionStartUtc,ISO-8601 UTC,첫 실제 호흡 시도 TrainingStarted 시점의 기기 절대시각. 이후 모든 행에 고정. 실행 조인은 sessionId,훈련 시작 전 또는 미시작
+events.csv,runStartUtc,ISO-8601 UTC,기록기 초기화 시 기기 절대시각. 단조 시간과 구분,항상 기록
 events.csv,eventTimeSec,s,개별 이벤트를 관측한 세션 단조 시각. 한 프레임의 여러 이벤트는 파일 행 순서도 보존,항상 기록
-events.csv,eventType,enum,SessionStart · SessionEnd · SceneEnter · SceneExit · StageStart · StageEnd · GameStateChanged · TargetAvailable · TargetSelected · TargetChanged · GazeEnter · GazeExit · GazeReentry · GazeLost · InhaleStart · InhaleEnd · ExhaleStart · ExhaleEnd · AttemptStart · AttemptEnd · AttemptResult · ScoreFinalized,항상 기록
+events.csv,eventType,enum,SessionStart · SessionEnd · SceneEnter · SceneExit · StageStart · StageEnd · GameStateChanged · TargetAvailable · TargetSelected · TargetChanged · GazeEnter · GazeExit · GazeReentry · GazeLost · InhaleStart · InhaleEnd · ExhaleStart · ExhaleEnd · AttemptStart · AttemptEnd · AttemptResult · ScoreFinalized · TrainingStarted · TrainingCompleted · TrainingInterrupted · TrainingUnconfirmed · TrainingNotStarted · GameCompleted · AppPaused · AppResumed · CalibrationApplied · StageClearTime,항상 기록
 events.csv,targetId,id,이벤트가 가리키는 대상. GazeExit은 직전 선택 대상이며 점수 이벤트는 직전 시도 대상을 참조할 수 있음,관련 대상 없음
-events.csv,reason,enum,TargetAvailable은 Candidate=탐색 후보·Task=과제 대상. 시도나 단계 종료 시 게임의 호흡 종료·목표 도달·이탈·시간 제한·추적 불가·전환/중단 사유,사유가 없는 이벤트
+events.csv,reason,enum,TargetAvailable은 Candidate=탐색 후보·Task=과제 대상. 시도나 단계 종료 시 게임의 호흡 종료·목표 도달·이탈·시간 제한·추적 불가·전환/중단 사유 / 훈련 완료 증거 VerifiedSequence · IncompleteEvidence · Unassigned / 종료 AppQuit · RecorderStopped / SessionEnd에서 최종 상태,사유가 없는 이벤트
 events.csv,result,Unity-unit|count,AttemptResult: Rocket 확정 높이·Candle 세트 소등 수·Inhaler 이번 섭취 수. ScoreFinalized: Rocket 높이·Candle 스테이지 소등 합·Inhaler 누적 섭취 수. 사후 레이블 전용,수치 결과 없음. BreathTest는 회차별 측정 열 참조
 events.csv,previousGameState,enum,GameStateChanged 직전의 게임 상태,첫 상태·새 스테이지 또는 상태 변경 이벤트 외
 events.csv,measurementRound,index,BreathTest 측정 회차 1~3. 결과도 해당 회차에 귀속,BreathTest 외 또는 유효 회차 없음
-events.csv,inhaleSum,sensor-sum,BreathTest 이번 회차 흡기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-events.csv,exhaleSum,sensor-sum,BreathTest 이번 회차 호기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-events.csv,fev1,sensor-sum,BreathTest 이번 회차 호기 경과 1초 미만의 원시 압력 프레임 합. 물리 부피가 아님,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-events.csv,inhalePeak,sensor,BreathTest 이번 회차 게임이 누적한 흡기 최저 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
-events.csv,exhalePeak,sensor,BreathTest 이번 회차 게임이 누적한 호기 최고 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,inhaleSum,Pa-sum|SimulationUnit-sum,BreathTest 이번 회차 흡기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,exhaleSum,Pa-sum|SimulationUnit-sum,BreathTest 이번 회차 호기 단계의 원시 압력 프레임 합,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,fev1,Pa-sum|SimulationUnit-sum,BreathTest 이번 회차 호기 경과 1초 미만의 원시 압력 프레임 합. 물리 부피가 아님,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,inhalePeak,Pa|SimulationUnit,BreathTest 이번 회차 게임이 누적한 흡기 최저 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,exhalePeak,Pa|SimulationUnit,BreathTest 이번 회차 게임이 누적한 호기 최고 압력,BreathTest 외 또는 해당 회차의 해당 구간 미측정
+events.csv,durationSec,s,InhaleEnd·ExhaleEnd·AttemptEnd·AppResumed·훈련 종료 이벤트에서 해당 시작부터 단조 경과시간. 일시정지 포함,짝을 이루는 시작 또는 종료 없음
+events.csv,clearTimeSec,s,기존 TXT에 기록하는 게임의 clearTime. 실제 경과시간과 별도,StageClearTime 외
+events.csv,calibratedMaxInhalePressure,Pa|SimulationUnit,흡기 최저압 3회 평균,CalibrationApplied 외
+events.csv,calibratedMaxExhalePressure,Pa|SimulationUnit,호기 최고압 3회 평균,CalibrationApplied 외
+events.csv,calibratedInhaleCapacity,Pa-sum|SimulationUnit-sum,흡기 프레임 합의 3회 평균. L 단위 아님,CalibrationApplied 외
+events.csv,calibratedExhaleCapacity,Pa-sum|SimulationUnit-sum,maxFvc. 호기 프레임 합의 3회 평균. L 단위 아님,CalibrationApplied 외
+events.csv,calibratedFev1,Pa-sum|SimulationUnit-sum,maxFev1. 호기 첫 1초 미만의 프레임 합 3회 평균. L 단위 아님,CalibrationApplied 외

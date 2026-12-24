@@ -289,6 +289,7 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
                         vrUiManager.HideExhaleHud();
                         vrUiManager.HideInhaleHud();
                         soundManager.ScoreBoardSound();
+                        Telemetry.StageClearTime(this, clearTime);
                         pressureLog?.logClearTime(clearTime.ToString());
                         //vrUiManager.SendMessage("ShowInhaleHud");
                         

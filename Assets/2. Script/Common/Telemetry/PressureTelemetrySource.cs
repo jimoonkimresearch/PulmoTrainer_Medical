@@ -12,18 +12,17 @@ namespace PulmoTrainer.Telemetry
             "pressureSampleSequence,pressureSampleElapsedSec,pressureDispatchElapsedSec," +
             "pressureReadElapsedSec,pressureSampleAgeSec,calibrationSource," +
             "calibratedMaxInhalePressure,calibratedMaxExhalePressure,calibratedInhaleCapacity," +
-            "calibratedExhaleCapacity,calibratedFev1";
+            "calibratedExhaleCapacity,calibratedFev1," +
+            "pressureUnit,pressureSampleReused,pressureSampleStale,pressureStaleAfterSec,pressureRejectedPacketCount";
 
         private readonly struct Sample
         {
-            internal readonly string Source;
             internal readonly float Value;
             internal readonly long Sequence;
             internal readonly double Received;
 
-            internal Sample(string source, float value, long sequence)
+            internal Sample(float value, long sequence)
             {
-                Source = source;
                 Value = value;
                 Sequence = sequence;
                 Received = Telemetry.Now;
@@ -34,52 +33,83 @@ namespace PulmoTrainer.Telemetry
         {
             internal GameObject Receiver;
             internal int Scene;
+            internal string Source;
             internal Sample Sample;
             internal double Dispatched;
-            internal string Missing;
+            internal string Issue;
         }
 
+        private readonly double staleAfterSeconds;
         private GameManager calibratedOwner;
-        private long sequence;
+        private long sequence, lastLoggedSequence, rejectedPackets;
+        private string bleIssue;
         private Sample notification;
         private Delivery delivered;
         private Delivery observed;
         private int readFrame = -1;
         private double readTime;
 
+        internal PressureTelemetrySource(double staleAfterSeconds = 1.0)
+        {
+            this.staleAfterSeconds = staleAfterSeconds;
+        }
+
+        internal void BleLinkChanged(bool connected)
+        {
+            // A read can run before the next dispatch. Retire the old link's sample
+            // immediately, without changing a read already captured this frame.
+            notification = default;
+            bleIssue = connected ? "NoValidPacket" : "Disconnected";
+            if (delivered.Source != "BLE") return;
+            delivered.Sample = default;
+            delivered.Issue = bleIssue;
+        }
+
+        internal void BleRejected(string reason)
+        {
+            // The game keeps the last finite value. A rejection is not a new sample
+            // and must not reset that value's age, even if followed by another zero.
+            ++rejectedPackets;
+            bleIssue = reason;
+            if (delivered.Source == "BLE" && delivered.Issue != "PacketMismatch")
+                delivered.Issue = reason;
+        }
+
         // Called only after the existing channel, length and finite-float checks.
         // This is the managed callback time, not an unobservable radio/firmware clock.
         internal void BleReceived(float pressure)
         {
-            notification = new Sample("BLE", pressure, ++sequence);
+            notification = new Sample(pressure, ++sequence);
+            bleIssue = null;
         }
 
         internal void BleDelivered(GameObject receiver, float pressure, bool hasPacket)
         {
             // The legacy coroutine also sends a placeholder zero before any valid
             // notification and while disconnected. It is not a neutral measurement.
-            string missing = !hasPacket ? "NoValidPacket" :
-                notification.Sequence == 0 || notification.Value != pressure ? "PacketMismatch" : null;
-            Deliver(receiver, notification, missing);
+            bool matched = hasPacket && notification.Sequence != 0 && notification.Value == pressure;
+            string issue = !hasPacket ? bleIssue ?? "NoValidPacket" : matched ? bleIssue : "PacketMismatch";
+            Deliver(receiver, "BLE", matched ? notification : default, issue);
         }
 
         internal void Simulated(GameObject receiver, float pressure)
         {
             bool invalid = float.IsNaN(pressure) || float.IsInfinity(pressure);
-            Deliver(receiver, invalid ? default : new Sample("EditorSimulation", pressure, ++sequence),
+            Deliver(receiver, "EditorSimulation", invalid ? default : new Sample(pressure, ++sequence),
                 invalid ? "InvalidSimulation" : null);
         }
 
-        private void Deliver(GameObject receiver, Sample sample, string missing)
+        private void Deliver(GameObject receiver, string source, Sample sample, string issue)
         {
             if (receiver == null) return;
             delivered = new Delivery
             {
                 Receiver = receiver,
                 Scene = receiver.scene.handle,
+                Source = source,
                 Sample = sample,
                 Dispatched = Telemetry.Now,
-                Missing = missing
+                Issue = issue
             };
         }
 
@@ -88,8 +118,11 @@ namespace PulmoTrainer.Telemetry
             readFrame = Time.frameCount;
             readTime = Telemetry.Now;
             observed = owner != null && owner.gameObject == delivered.Receiver ? delivered : default;
-            if (observed.Receiver != null && observed.Missing == null && observed.Sample.Value != sensorData)
-                observed.Missing = "ReceiverMismatch";
+            if (observed.Sample.Sequence != 0 && observed.Sample.Value != sensorData)
+            {
+                observed.Sample = default;
+                observed.Issue = "ReceiverMismatch";
+            }
         }
 
         internal void SceneChanged()
@@ -112,8 +145,12 @@ namespace PulmoTrainer.Telemetry
             bool read = readFrame == Time.frameCount;
             Delivery current = read ? observed : delivered;
             Sample sample = current.Sample;
-            string missing = current.Receiver == null ? "NoDelivery" : current.Missing;
-            bool valid = missing == null;
+            bool hasDelivery = current.Receiver != null;
+            bool hasSample = hasDelivery && sample.Sequence != 0;
+            double? age = hasSample ? elapsed - sample.Received : (double?)null;
+            bool stale = age > staleAfterSeconds;
+            string issue = !hasDelivery ? "NoDelivery" : current.Issue ?? (stale ? "Stale" : null);
+            bool valid = hasSample && issue == null;
             GameManager manager = GameManager.instance;
             bool configured = manager != null;
             bool personal = configured && manager == calibratedOwner;
@@ -127,22 +164,30 @@ namespace PulmoTrainer.Telemetry
                 if (magnitude > 0f && !float.IsInfinity(magnitude)) normalized = sample.Value / magnitude;
             }
 
-            row.Add(valid ? sample.Source : "None");
-            row.Add(valid ? sample.Value : (float?)null);
+            row.Add(hasSample ? current.Source : "None");
+            row.Add(hasSample ? sample.Value : (float?)null);
             row.Add(normalized);
             row.Add(valid);
-            row.Add(missing ?? (read ? "Observed" : "DeliveredOnly"));
-            row.Add(valid ? sample.Sequence : (long?)null);
-            row.Add(valid ? sample.Received : (double?)null);
-            row.Add(valid ? current.Dispatched : (double?)null);
-            row.Add(valid && read ? readTime : (double?)null);
-            row.Add(valid ? elapsed - sample.Received : (double?)null);
+            row.Add(issue ?? (read ? "Observed" : "DeliveredOnly"));
+            row.Add(hasSample ? sample.Sequence : (long?)null);
+            row.Add(hasSample ? sample.Received : (double?)null);
+            row.Add(hasDelivery ? current.Dispatched : (double?)null);
+            row.Add(read ? readTime : (double?)null);
+            row.Add(age);
             row.Add(!configured ? "Unavailable" : personal ? "BreathTest3" : "Configured");
             row.Add(configured ? manager.maxInhalePressure : (float?)null);
             row.Add(configured ? manager.maxExhalePressure : (float?)null);
             row.Add(configured ? manager.maxIntake : (float?)null);
             row.Add(configured ? manager.maxFvc : (float?)null);
             row.Add(configured ? manager.maxFev1 : (float?)null);
+            // Pa is the clinical data specification, not a conversion or a unit
+            // inferred from the BLE float. The editor generates synthetic values.
+            row.Add(!hasSample ? null : current.Source == "BLE" ? "Pa" : "SimulationUnit");
+            row.Add(hasSample ? sample.Sequence == lastLoggedSequence : (bool?)null);
+            row.Add(hasSample ? stale : (bool?)null);
+            row.Add(staleAfterSeconds);
+            row.Add(rejectedPackets);
+            if (hasSample) lastLoggedSequence = sample.Sequence;
         }
     }
 }

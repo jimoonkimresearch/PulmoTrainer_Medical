@@ -10,6 +10,9 @@ namespace PulmoTrainer.Telemetry
     {
         private static TelemetrySession session;
         public static bool Enabled => session != null;
+        private static bool keepLegacy = true;
+        internal static bool KeepLegacyTextLogs => !Enabled || keepLegacy;
+        private const string FailureKey = "Pulmo.LastRecordingFailure";
         internal static double Now => session?.Elapsed ?? 0d;
         internal static PressureTelemetrySource Pressure => session?.Pressure;
         internal static GazeTelemetrySource Gaze => session?.Gaze;
@@ -26,10 +29,18 @@ namespace PulmoTrainer.Telemetry
             return name;
         }
 
-        internal static void Start(string root, float interval)
+        internal static void Start(string root, float interval, double staleAfterSeconds = 1.0,
+            bool keepLegacyTextLogs = true)
         {
             if (Enabled) return;
-            try { session = new TelemetrySession(root, interval); }
+            keepLegacy = keepLegacyTextLogs;
+            try
+            {
+                string previous = PlayerPrefs.GetString(FailureKey, "");
+                if (previous.Length != 0) Debug.LogWarning("[PulmoTelemetry] Last recording failure: " + previous);
+            }
+            catch (Exception) { /* A preference failure must not prevent starting the CSV files. */ }
+            try { session = new TelemetrySession(root, interval, staleAfterSeconds); }
             catch (Exception e) { Fail(e); }
         }
 
@@ -51,18 +62,35 @@ namespace PulmoTrainer.Telemetry
             catch (Exception e) { Fail(e); }
         }
 
-        internal static void Stop()
+        internal static void Stop() => Shutdown("AppQuit");
+
+        internal static void Shutdown(string reason)
         {
             var closing = session;
             session = null;
-            try { closing?.Dispose(); }
-            catch (Exception e) { Debug.LogWarning("Telemetry close: " + e.Message); }
+            try { closing?.Close(reason); }
+            catch (Exception e) { ReportFailure(closing, e); }
         }
 
         private static void Fail(Exception error)
         {
-            Stop();
-            Debug.LogWarning("Training telemetry disabled for this session: " + error.Message);
+            var failed = session;
+            session = null;
+            ReportFailure(failed, error);
+        }
+
+        private static void ReportFailure(TelemetrySession failed, Exception error)
+        {
+            failed?.Abort(error);
+            string report = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                + " " + error.GetType().Name + " " + error.HResult;
+            Debug.LogError("[PulmoTelemetry] Recording failed: " + report);
+            try
+            {
+                PlayerPrefs.SetString(FailureKey, report);
+                PlayerPrefs.Save();
+            }
+            catch (Exception) { /* The warning remains visible even when storage is unavailable. */ }
         }
 
         public static void Bind(ITrainingSource source)
@@ -100,6 +128,24 @@ namespace PulmoTrainer.Telemetry
         public static void ScoreFinalized(ITrainingSource source, float score)
         {
             try { session?.Score(source, score); }
+            catch (Exception e) { Fail(e); }
+        }
+
+        public static void StageClearTime(ITrainingSource source, float seconds)
+        {
+            try { session?.StageClearTime(source, seconds); }
+            catch (Exception e) { Fail(e); }
+        }
+
+        internal static void CalibrationApplied(GameManager manager)
+        {
+            try { session?.CalibrationApplied(manager); }
+            catch (Exception e) { Fail(e); }
+        }
+
+        internal static void CompleteTraining()
+        {
+            try { session?.CompleteTraining(); }
             catch (Exception e) { Fail(e); }
         }
 

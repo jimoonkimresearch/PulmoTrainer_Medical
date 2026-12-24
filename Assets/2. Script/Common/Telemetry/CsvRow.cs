@@ -20,7 +20,9 @@ namespace PulmoTrainer.Telemetry
         internal CsvRow(string path, string header)
         {
             width = header.Split(',').Length;
-            writer = new StreamWriter(path, false, new UTF8Encoding(false), 32768);
+            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 32768);
+            try { writer = new StreamWriter(stream, new UTF8Encoding(false), 32768); }
+            catch { stream.Dispose(); throw; }
             try { writer.WriteLine(header); }
             catch { writer.Dispose(); throw; }
         }
@@ -94,7 +96,11 @@ namespace PulmoTrainer.Telemetry
             count = length = 0;
         }
 
-        internal void Flush() => writer.Flush();
+        internal void Flush(bool durable = false)
+        {
+            writer.Flush();
+            if (durable) ((FileStream)writer.BaseStream).Flush(true);
+        }
         public void Dispose() => writer.Dispose();
     }
 }
