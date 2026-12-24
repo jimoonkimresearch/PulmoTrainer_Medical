@@ -4,6 +4,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using PulmoTrainer.Bluetooth;
 using PulmoTrainer.Inputs;
+using PulmoTrainer.Telemetry;
 
 [DisallowMultipleComponent]
 [DefaultExecutionOrder(-10000)]
@@ -212,7 +213,10 @@ public sealed class EditorSimulation : MonoBehaviour
     {
         // Keep the Unity object alongside the interface to respect destroyed/disabled targets.
         if (receiverOwner != null && receiverOwner.isActiveAndEnabled && receiver != null)
+        {
             receiver.SetPressure(pressure);
+            Telemetry.Pressure?.Simulated(receiverOwner.gameObject, pressure);
+        }
     }
 
     private void ResetPressure()

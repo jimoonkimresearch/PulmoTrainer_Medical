@@ -2,8 +2,9 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using PulmoTrainer.Telemetry;
 
-public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver
+public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver, ITrainingSource
 {
     public float outtakeTime = 0f;
     private float intakeTime = 0f;
@@ -17,6 +18,7 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
     private float prevSensorData = 0f;
     private CandleControl2[] interactions;
     private CandleControl2 activeCandle;
+    private CandleControl2 telemetryEndingSet;
     private CandleUIManager candleView;
     private Logging pressureLog;
     private float neutralDuration;
@@ -65,6 +67,22 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
     public int currStage = 1;
     public int guideCount = 1;
 
+    void ITrainingSource.Capture(ref TrainingFrame f)
+    {
+        // currCandleSeeing persists between attempts. Only the locked set is the task target.
+        CandleControl2 set = attemptEnding ? telemetryEndingSet : activeCandle;
+        string phase = set == null || !IsBreathing ? null :
+            currState == GameState.INHALE ? "Inhale" : "Exhale";
+        f.Context("Candle", currStage, Telemetry.State(currState), phase,
+            CanTrackCandleGaze && !PulmoTrainer.Training.TrainingEndSequence.IsInputBlocked,
+            set != null ? set.gameObject : null);
+        int target = currStage * 10; // Same denominator as CandleUIManager.ScoreUI.
+        f.Progress(target > 0 ? (float)candleOffedOnThisStage / target : (float?)null,
+            candleOffedOnThisStage, target, set != null ? set.EffectiveDifficulty : (float?)null);
+        f.Candle(set != null ? set.ExtinguishedCount : (int?)null, blowedCandles,
+            set != null ? set.DoseProgress : (float?)null);
+    }
+
     public static CandleGameManager2 instance = null;
     private void Awake()
     {
@@ -97,6 +115,10 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
         loggingManager = GameObject.Find("LoggingManager");
         pressureLog = loggingManager != null ? loggingManager.GetComponent<Logging>() : null;
 
+        Telemetry.Bind(this);
+        if (Telemetry.Enabled)
+            for (int i = 0; i < interactions.Length; ++i)
+                Telemetry.RegisterCandidate(interactions[i], i + 1);
         StartCoroutine(CheckState());
     }
 
@@ -112,6 +134,7 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
     {
         while (true)
         {
+            Telemetry.PressureUsed(this, sensorData);
             if (attemptEnding) { yield return null; continue; }
             if (IsBreathing && activeCandle != null)
             {
@@ -228,6 +251,7 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
                         ResetBreathState();
                         attemptElapsed = 0f;
                         currState = GameState.INHALE;
+                        Telemetry.BeginAttempt(this);
                     }
                     break;
                 case (GameState.INHALE):
@@ -297,6 +321,7 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
                     if (!isFinishScreen)
                     {
                         candleView.ScoreUI(candleOffedOnThisStage);
+                        Telemetry.StageClearTime(this, clearTime);
                         pressureLog?.logClearTime(clearTime.ToString());
                         vrUiManager.HideInhaleHud();
                         isFinishScreen = true;
@@ -379,9 +404,19 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
         // Latch before disabling colliders: selector exit callbacks cannot count this attempt twice.
         attemptEnding = true;
         activeCandle.FinishAttempt();
+        CandleControl2 finishedSet = activeCandle;
         activeCandle = null;
         blowedCandles++;
         candleOffedOnThisStage = CountExtinguishedCandles();
+        if (Telemetry.Enabled)
+        {
+            // Preserve the just-finished set through the synchronous capture of the updated score.
+            telemetryEndingSet = finishedSet;
+            string exit = reason == CandleAttemptEndReason.GazeLost
+                ? GazeTelemetrySource.ExitReason(finishedSet.gameObject) : Telemetry.State(reason);
+            Telemetry.EndAttempt(this, exit, finishedSet.ExtinguishedCount);
+            telemetryEndingSet = null;
+        }
         ResetBreathState();
         vrUiManager.resetFill();
         attemptTransition = StartCoroutine(AdvanceAfterAttempt());
@@ -403,6 +438,7 @@ public class CandleGameManager2 : MonoBehaviour, PulmoTrainer.Inputs.IBreathPres
         currState = stageFinished ? GameState.FINISH : GameState.SEEKINGCANDLE;
         attemptEnding = false;
         attemptTransition = null;
+        if (stageFinished) Telemetry.ScoreFinalized(this, candleOffedOnThisStage);
     }
 
     private void ResetBreathState()

@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.InputSystem;
+using PulmoTrainer.Telemetry;
 
-public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver
+public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver, ITrainingSource
 {
     public float outtakeTime = 0f;
     private float intakeTime = 0f;
@@ -15,6 +16,18 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
     }
 
     void PulmoTrainer.Inputs.IBreathPressureReceiver.SetPressure(float pressure) => SetsensorData(pressure);
+
+    void ITrainingSource.Capture(ref TrainingFrame f)
+    {
+        // The game stays in EXHALE while the rocket coasts to its locked height.
+        bool exhaling = currState == RocketState.EXHALE && rocket != null && !rocket.BreathInputLocked;
+        string phase = currState == RocketState.INHALE ? "Inhale" : exhaling ? "Exhale" : null;
+        bool active = currState == RocketState.INHALEREADY || phase != null;
+        f.Context("Rocket", currStage, Telemetry.State(currState), phase,
+            active && isActiveAndEnabled && !PulmoTrainer.Training.TrainingEndSequence.IsInputBlocked,
+            active || currState == RocketState.EXHALE ? rocketControl : null);
+        if (rocket != null) rocket.CaptureTelemetry(ref f);
+    }
 
     public float prevSensorData = 0;
 
@@ -106,6 +119,7 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
         }
         rocket.ConfigureStage(500f + currStage * 100f);
         rocketView.SetStage(currStage);
+        Telemetry.Bind(this);
         StartCoroutine(CheckState());
         //SceneManager.sceneLoaded += OnSceneLoaded;
         
@@ -132,6 +146,7 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
     {
         while (true)
         {
+            Telemetry.PressureUsed(this, sensorData);
             switch (currState)
             {
                 case (RocketState.GUIDE):
@@ -214,6 +229,7 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
                     if (sensorData <= -Mathf.Max(0.01f, Mathf.Abs(gameManager.sensorActionPotential)))
                     {
                         currState = RocketState.INHALE;
+                        Telemetry.BeginAttempt(this);
                         //BluetoothManager.instance.checkingBLE = false;
                     }
                     prevSensorData = sensorData;
@@ -273,6 +289,7 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
                         vrUiManager.HideExhaleHud();
                         vrUiManager.HideInhaleHud();
                         soundManager.ScoreBoardSound();
+                        Telemetry.StageClearTime(this, clearTime);
                         pressureLog?.logClearTime(clearTime.ToString());
                         //vrUiManager.SendMessage("ShowInhaleHud");
                         
@@ -315,6 +332,7 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
     void InhaleFinished()
     {
         currState = RocketState.EXHALE;
+        Telemetry.Observe(this); // Direct callbacks can start and lock the breath in the same frame.
         rocket.startLaunching();
     }
 
@@ -325,6 +343,16 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
 
     public void toFinishState()
     {
+        if (Telemetry.Enabled && currState != RocketState.FINISH)
+        {
+            float? score = rocket != null ? rocket.FinalizedScore : null;
+            if (score.HasValue)
+            {
+                Telemetry.EndAttempt(this, rocket.BreathEndReason, score.Value);
+                Telemetry.ScoreFinalized(this, score.Value);
+            }
+            else Telemetry.EndAttempt(this, "FinishRequested");
+        }
         currState = RocketGameManager.RocketState.FINISH;
 
     }
@@ -333,6 +361,8 @@ public class RocketGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPress
     {
         if (transitionInProgress) return;
         transitionInProgress = true;
+        if (currStage >= 1 && currStage < 5 && (currState == RocketState.INHALE || currState == RocketState.EXHALE))
+            Telemetry.EndAttempt(this, "StageTransition");
         switch (currStage)
         {
             case 1:

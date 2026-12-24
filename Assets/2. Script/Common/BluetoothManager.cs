@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.UI;
 using PulmoTrainer.Bluetooth;
+using PulmoTrainer.Telemetry;
 using UnityEngine.SceneManagement;
 using ArduinoBluetoothAPI;
 
@@ -189,7 +190,11 @@ public class BluetoothManager : MonoBehaviour
             //vrSensorText.text = pressure.ToString();
 
             if (currGameManager != null)
+            {
                 currGameManager.SendMessage("SetsensorData", pressure, SendMessageOptions.DontRequireReceiver);
+                Telemetry.Pressure?.BleDelivered(currGameManager, pressure,
+                    wasConnected && receivedPressure && !shuttingDown);
+            }
             //currGameManager.SendMessage("SetsensorData", pressure);
             //호흡데이터저장테스트용
             //dataList.Add(dataToArray(sensorText.text));
@@ -391,6 +396,7 @@ public class BluetoothManager : MonoBehaviour
         subscriptionStarted = false;
         pressure = 0f;
         receivedPressure = false;
+        Telemetry.Pressure?.BleLinkChanged(false);
         Debug.LogWarning("[PulmoBLE] Connection failed.", this);
         SetStatus("센서 재연결 대기");
         QueueRetry();
@@ -424,6 +430,7 @@ public class BluetoothManager : MonoBehaviour
         subscriptionStarted = true;
         wasConnected = true;
         receivedPressure = false;
+        Telemetry.Pressure?.BleLinkChanged(true);
         packetReports = PacketReport.None;
         dataWaitDetail = null;
         dataWaitExpired = false;
@@ -528,6 +535,7 @@ public class BluetoothManager : MonoBehaviour
         }
         if (length < 4)
         {
+            Telemetry.Pressure?.BleRejected("InvalidLength");
             if (FirstPacketReport(PacketReport.Short))
                 TraceBle("Invalid pressure payload: payloadBytes=" + length + ", expected at least 4.");
             return;
@@ -536,12 +544,14 @@ public class BluetoothManager : MonoBehaviour
         encoder sample = new encoder { byte0 = value[0], byte1 = value[1], byte2 = value[2], byte3 = value[3] };
         if (float.IsNaN(sample.encodedFloat) || float.IsInfinity(sample.encodedFloat))
         {
+            Telemetry.Pressure?.BleRejected("InvalidFloat");
             if (FirstPacketReport(PacketReport.InvalidFloat))
                 TraceBle("Invalid pressure float=" + sample.encodedFloat + " payloadBytes=" + length);
             return;
         }
         readData = sample;
         pressure = sample.encodedFloat;
+        Telemetry.Pressure?.BleReceived(sample.encodedFloat);
         if (!receivedPressure)
         {
             receivedPressure = true;
@@ -598,6 +608,7 @@ public class BluetoothManager : MonoBehaviour
         subscriptionStarted = false;
         receivedPressure = false;
         pressure = 0f;
+        Telemetry.Pressure?.BleLinkChanged(false);
         Debug.LogWarning("[PulmoBLE] Connection lost.", this);
         SetStatus("센서 재연결 대기");
         QueueRetry();
@@ -648,6 +659,7 @@ public class BluetoothManager : MonoBehaviour
         scanPending = false;
         connectionPending = false;
         pressure = 0f;
+        Telemetry.Pressure?.BleLinkChanged(false);
         SetStatus("블루투스 종료");
         if (bluetoothHelperInstance == null) return;
         bluetoothHelperInstance.OnConnected -= onConnected;

@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
+using Research = PulmoTrainer.Telemetry.Telemetry;
 
 namespace PulmoTrainer.Gaze
 {
@@ -75,6 +76,10 @@ namespace PulmoTrainer.Gaze
                 }
             }
             ChangeSelection(candidate);
+            // Reuse the sorted nearest hit (including occluders) and the actual
+            // post-callback selection. A skipped query must never report a miss.
+            Research.Gaze?.ObserveCast(gazeCamera, settings.CastRadius > 0f,
+                hitCount > 0 ? hitBuffer[0] : (RaycastHit?)null, currentTarget);
         }
 
         private int CollectHits(Ray ray)
@@ -159,7 +164,7 @@ namespace PulmoTrainer.Gaze
                 return;
             }
 
-            ClearSelection();
+            ClearSelection(fromCast: true);
             // Exit callbacks may change game state or disable this object.
             if (PulmoTrainer.Training.TrainingEndSequence.IsInputBlocked ||
                 !isActiveAndEnabled || candidate == null || !candidate.activeInHierarchy ||
@@ -171,7 +176,7 @@ namespace PulmoTrainer.Gaze
             selectionOwner.EnterTarget(candidate);
         }
 
-        private void ClearSelection()
+        private void ClearSelection(bool fromCast = false)
         {
             if (!hasSelection || changingSelection) return;
             GameObject previous = currentTarget;
@@ -180,12 +185,18 @@ namespace PulmoTrainer.Gaze
             selectionOwner = null;
             hasSelection = false;
             changingSelection = true;
+            var gaze = Research.Gaze;
+            gaze?.SetCastExit(fromCast);
             try
             {
                 // Even a destroyed Unity object needs one exit notification to clear game state.
                 if (previousOwner != null) previousOwner.ExitTarget(previous);
             }
-            finally { changingSelection = false; }
+            finally
+            {
+                gaze?.SetCastExit(false);
+                changingSelection = false;
+            }
         }
 
         private void OnDisable()
