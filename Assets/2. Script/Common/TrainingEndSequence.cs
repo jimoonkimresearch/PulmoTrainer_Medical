@@ -1,6 +1,7 @@
 using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using PulmoTrainer.Clinical;
 
 namespace PulmoTrainer.Training
 {
@@ -29,10 +30,10 @@ namespace PulmoTrainer.Training
             blockedEventSystem = EventSystem.current;
             restoreEventSystem = blockedEventSystem != null && blockedEventSystem.enabled;
             if (restoreEventSystem) blockedEventSystem.enabled = false;
-            StartCoroutine(PlayAndQuit());
+            StartCoroutine(PlayAndExit());
         }
 
-        private IEnumerator PlayAndQuit()
+        private IEnumerator PlayAndExit()
         {
             if (endingNarration != null)
             {
@@ -52,6 +53,11 @@ namespace PulmoTrainer.Training
             }
 
             yield return new WaitForSecondsRealtime(Mathf.Max(0f, postNarrationDelay));
+            if (ClinicalFlow.IsTraining)
+            {
+                ClinicalFlow.ReturnToMenu(afterNarration: true);
+                yield break;
+            }
             Application.Quit();
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

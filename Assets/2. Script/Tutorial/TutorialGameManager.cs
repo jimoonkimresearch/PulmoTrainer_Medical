@@ -1,8 +1,9 @@
 ﻿using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using PulmoTrainer.Telemetry;
 
-public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver
+public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver, ITrainingSource
 {
     public GameObject UImanager = null;
     public Transform playerTr = null;
@@ -35,6 +36,16 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
     [SerializeField, Min(0.01f)] private float breathEndHoldSeconds = 0.35f;
     private float neutralDuration;
     private TutorialObjectCtrl breathingTarget;
+    private string telemetryPhase;
+
+    void ITrainingSource.Capture(ref TrainingFrame f)
+    {
+        bool breathing = currState2 == GameState2.BREATHING;
+        bool active = breathing || currState2 == GameState2.BREATHEREADY || currState2 == GameState2.SEEKINGTARGET;
+        f.Context("Tutorial", null, Telemetry.State(currState2), breathing ? telemetryPhase : null,
+            active && isActiveAndEnabled && !PulmoTrainer.Training.TrainingEndSequence.IsInputBlocked,
+            breathing && breathingTarget != null ? breathingTarget.gameObject : null);
+    }
 
     public GameManager gameManager = null;
     public TutorialUIManager uiManager = null;
@@ -82,6 +93,7 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
     {
         gameManager = GameManager.instance;
         vrUiManager = VRUIManager.instance;
+        Telemetry.Bind(this);
         StartCoroutine(CheckState2());
     }
 
@@ -95,6 +107,7 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
     {
         while(true)
         {
+            Telemetry.PressureUsed(this, sensorData);
             switch(currState2)
             {
                 case GameState2.TUTORIALGUIDE:
@@ -140,11 +153,19 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
                         neutralDuration = 0f;
                         breathingTarget = currObjSeeing != null ? currObjSeeing.GetComponent<TutorialObjectCtrl>() : null;
                         currState2 = GameState2.BREATHING;
+                        if (Telemetry.Enabled)
+                        {
+                            telemetryPhase = sensorData > 0f ? "Exhale" : "Inhale";
+                            Telemetry.BeginAttempt(this);
+                        }
                     }
                     if (PulmoInput.PointerReleased)
                     {
                         if (playTime >= 10f)
+                        {
+                            if (currState2 == GameState2.BREATHING) Telemetry.EndAttempt(this, "FinishRequested");
                             currState2 = GameState2.FINISH;
+                        }
                     }
                     break;
                 case GameState2.BREATHING:
@@ -161,6 +182,7 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
                     uiManager.SetPressureTxt(sensorData);
                     if (sensorData>0f)
                     {
+                        if (Telemetry.Enabled) telemetryPhase = "Exhale";
                         vrUiManager.exHaleFill(sensorData);
                         if (breathingTarget != null) breathingTarget.OnExhale(sensorData);
                         if ((sensorData / gameManager.maxInhalePressure) < 0f)
@@ -170,6 +192,7 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
                     }
                     else if(sensorData<0f)
                     {
+                        if (Telemetry.Enabled) telemetryPhase = "Inhale";
                         vrUiManager.inHaleFill(sensorData);
                         if (breathingTarget != null) breathingTarget.OnInhale(sensorData);
                         if ((sensorData / gameManager.maxInhalePressure) > 0f)
@@ -196,6 +219,7 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
 
     private void FinishBreath()
     {
+        Telemetry.EndAttempt(this, "NeutralHold");
         neutralDuration = 0f;
         intakedAir = 0f;
         outtakedAir = 0f;
@@ -231,16 +255,22 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
         return true;
     }
 
-    public void ReleaseTarget(TutorialObjectCtrl target)
+    public void ReleaseTarget(TutorialObjectCtrl target) => ReleaseTarget(target, false);
+
+    internal void ReleaseTarget(TutorialObjectCtrl target, bool trackingDisabled)
     {
         if (target == null || currObjSeeing != target.gameObject) return;
         currObjSeeing = null;
         if (currState2 == GameState2.BREATHEREADY || currState2 == GameState2.BREATHING)
-            EyesOffBall();
+            EndSelection(trackingDisabled ? "TrackingDisabled" :
+                Telemetry.Enabled && !target.isActiveAndEnabled ? "TargetUnavailable" : "GazeLost");
     }
 
-    public void EyesOffBall()
+    public void EyesOffBall() => EndSelection("GazeLost");
+
+    private void EndSelection(string reason)
     {
+        if (currState2 == GameState2.BREATHING) Telemetry.EndAttempt(this, reason);
         currObjSeeing = null;
         neutralDuration = 0f;
         breathingTarget = null;
@@ -254,6 +284,7 @@ public class TutorialGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPre
 
     public void SimulNextScene()
     {
+        if (currState2 == GameState2.BREATHING) Telemetry.EndAttempt(this, "SceneTransition");
         currState2 = GameState2.FINISH;
         Invoke("ToNextScene", 1f);
     }

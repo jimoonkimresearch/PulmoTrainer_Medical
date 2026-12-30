@@ -15,6 +15,7 @@ public class TutorialObjectCtrl : MonoBehaviour
     // Start is called before the first frame update
     void Start()
     {
+        PulmoTrainer.Telemetry.Telemetry.RegisterCandidate(this);
         thisRb = this.GetComponent<Rigidbody>();
         thisTr = this.GetComponent<Transform>();
         playerTr = GameObject.Find("Player").GetComponent<Transform>();

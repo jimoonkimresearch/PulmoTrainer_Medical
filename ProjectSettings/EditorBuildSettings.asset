@@ -5,6 +5,9 @@ EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Scenes:
+  - enabled: 1
+    path: Assets/1. Scenes/ClinicalMenu.unity
+    guid: a8dc5a46d74340488e65c21a81edd81b
   - enabled: 0
     path: Assets/1. Scenes/-1.Login.unity
     guid: 45ca35cb8290d49bd84f1eca49fa1a63

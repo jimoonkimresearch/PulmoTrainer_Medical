@@ -3935,6 +3935,7 @@ MonoBehaviour:
   timeOut: 110
   sensorText: {fileID: 933641301}
   vrSensorText: {fileID: 951826491}
+  firstPressureTimeoutSeconds: 5
   reconnectDelaySeconds: 3
   checkingBLE: 1
   logging: {fileID: 1606492995}
@@ -9158,7 +9159,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: Exhaled Air
+  m_Text: "\uB0B4\uC270 \uACF5\uAE30"
 --- !u!222 &1221451795
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -12922,7 +12923,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: Inhaled Air
+  m_Text: "\uB9C8\uC2E0 \uACF5\uAE30"
 --- !u!222 &1937480697
 CanvasRenderer:
   m_ObjectHideFlags: 0

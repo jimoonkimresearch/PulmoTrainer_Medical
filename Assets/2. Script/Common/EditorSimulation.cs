@@ -4,6 +4,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using PulmoTrainer.Bluetooth;
 using PulmoTrainer.Inputs;
+using PulmoTrainer.Telemetry;
 
 [DisallowMultipleComponent]
 [DefaultExecutionOrder(-10000)]
@@ -184,7 +185,7 @@ public sealed class EditorSimulation : MonoBehaviour
 
     private void Update()
     {
-        if (!IsRunning || instance != this) return;
+        if (!IsRunning || instance != this || receiverOwner == null) return;
         bool exhalePressed = PulmoInput.KeyHeld(exhaleKey);
         bool inhalePressed = PulmoInput.KeyHeld(inhaleKey);
         // A held key must not carry the previous scene's breath into the next scene.
@@ -212,7 +213,21 @@ public sealed class EditorSimulation : MonoBehaviour
     {
         // Keep the Unity object alongside the interface to respect destroyed/disabled targets.
         if (receiverOwner != null && receiverOwner.isActiveAndEnabled && receiver != null)
+        {
             receiver.SetPressure(pressure);
+            Telemetry.Pressure?.Simulated(receiverOwner.gameObject, pressure);
+        }
+    }
+
+    // Keep the original Play Mode policy and scene subscriptions for the next
+    // run, but never send a held key or synthetic zero back to the old receiver.
+    internal static void DetachTraining()
+    {
+        if (instance == null) return;
+        instance.receiver = null;
+        instance.receiverOwner = null;
+        instance.RestoreLabels();
+        instance.ResetPressure();
     }
 
     private void ResetPressure()

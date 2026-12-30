@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.UI;
 using PulmoTrainer.Bluetooth;
+using PulmoTrainer.Telemetry;
 using UnityEngine.SceneManagement;
 using ArduinoBluetoothAPI;
 
@@ -189,7 +190,11 @@ public class BluetoothManager : MonoBehaviour
             //vrSensorText.text = pressure.ToString();
 
             if (currGameManager != null)
+            {
                 currGameManager.SendMessage("SetsensorData", pressure, SendMessageOptions.DontRequireReceiver);
+                Telemetry.Pressure?.BleDelivered(currGameManager, pressure,
+                    wasConnected && receivedPressure && !shuttingDown);
+            }
             //currGameManager.SendMessage("SetsensorData", pressure);
             //호흡데이터저장테스트용
             //dataList.Add(dataToArray(sensorText.text));
@@ -228,6 +233,14 @@ public class BluetoothManager : MonoBehaviour
             bluetoothHelperInstance.OnServiceNotFound += OnServiceNotFound;
             bluetoothHelperInstance.OnCharacteristicNotFound += OnCharacteristicNotFound;
             bluetoothHelperInstance.OnCharacteristicChanged += OnCharacteristicChanged;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            bluetoothHelperInstance.OnConnected -= IgnorePending;
+            bluetoothHelperInstance.OnConnectionFailed -= IgnorePending;
+            bluetoothHelperInstance.OnScanEnded -= IgnorePending;
+            bluetoothHelperInstance.OnServiceNotFound -= IgnorePending;
+            bluetoothHelperInstance.OnCharacteristicNotFound -= IgnorePending;
+            bluetoothHelperInstance.OnCharacteristicChanged -= IgnorePending;
+#endif
 
             StartDeviceScan();
         }
@@ -391,6 +404,7 @@ public class BluetoothManager : MonoBehaviour
         subscriptionStarted = false;
         pressure = 0f;
         receivedPressure = false;
+        Telemetry.Pressure?.BleLinkChanged(false);
         Debug.LogWarning("[PulmoBLE] Connection failed.", this);
         SetStatus("센서 재연결 대기");
         QueueRetry();
@@ -424,6 +438,7 @@ public class BluetoothManager : MonoBehaviour
         subscriptionStarted = true;
         wasConnected = true;
         receivedPressure = false;
+        Telemetry.Pressure?.BleLinkChanged(true);
         packetReports = PacketReport.None;
         dataWaitDetail = null;
         dataWaitExpired = false;
@@ -528,6 +543,7 @@ public class BluetoothManager : MonoBehaviour
         }
         if (length < 4)
         {
+            Telemetry.Pressure?.BleRejected("InvalidLength");
             if (FirstPacketReport(PacketReport.Short))
                 TraceBle("Invalid pressure payload: payloadBytes=" + length + ", expected at least 4.");
             return;
@@ -536,12 +552,14 @@ public class BluetoothManager : MonoBehaviour
         encoder sample = new encoder { byte0 = value[0], byte1 = value[1], byte2 = value[2], byte3 = value[3] };
         if (float.IsNaN(sample.encodedFloat) || float.IsInfinity(sample.encodedFloat))
         {
+            Telemetry.Pressure?.BleRejected("InvalidFloat");
             if (FirstPacketReport(PacketReport.InvalidFloat))
                 TraceBle("Invalid pressure float=" + sample.encodedFloat + " payloadBytes=" + length);
             return;
         }
         readData = sample;
         pressure = sample.encodedFloat;
+        Telemetry.Pressure?.BleReceived(sample.encodedFloat);
         if (!receivedPressure)
         {
             receivedPressure = true;
@@ -598,6 +616,7 @@ public class BluetoothManager : MonoBehaviour
         subscriptionStarted = false;
         receivedPressure = false;
         pressure = 0f;
+        Telemetry.Pressure?.BleLinkChanged(false);
         Debug.LogWarning("[PulmoBLE] Connection lost.", this);
         SetStatus("센서 재연결 대기");
         QueueRetry();
@@ -635,21 +654,43 @@ public class BluetoothManager : MonoBehaviour
     {
         if (instance != this) return;
         QuitBLE();
-        SceneManager.sceneLoaded -= OnSceneLoaded;
         instance = null;
     }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    // The Android helper invokes its current delegate when a queued notification
+    // drains, even after Disconnect. Leave only static sinks during the menu.
+    private static void IgnorePending(BluetoothHelper _) { }
+    private static void IgnorePending(BluetoothHelper _, LinkedList<BluetoothDevice> devices) { }
+    private static void IgnorePending(BluetoothHelper _, string service) { }
+    private static void IgnorePending(BluetoothHelper _, string service, string characteristic) { }
+    private static void IgnorePending(BluetoothHelper _, byte[] value, BluetoothHelperCharacteristic channel) { }
+#endif
 
     public void QuitBLE()
     {
         if (shuttingDown) return;
         shuttingDown = true;
-        if (retryCoroutine != null) StopCoroutine(retryCoroutine);
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        StopAllCoroutines();
+        sensorCo = null;
         retryCoroutine = null;
+        currGameManager = null;
         scanPending = false;
         connectionPending = false;
+        wasConnected = subscriptionStarted = receivedPressure = false;
         pressure = 0f;
+        Telemetry.Pressure?.BleLinkChanged(false);
         SetStatus("블루투스 종료");
         if (bluetoothHelperInstance == null) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        bluetoothHelperInstance.OnConnected += IgnorePending;
+        bluetoothHelperInstance.OnConnectionFailed += IgnorePending;
+        bluetoothHelperInstance.OnScanEnded += IgnorePending;
+        bluetoothHelperInstance.OnServiceNotFound += IgnorePending;
+        bluetoothHelperInstance.OnCharacteristicNotFound += IgnorePending;
+        bluetoothHelperInstance.OnCharacteristicChanged += IgnorePending;
+#endif
         bluetoothHelperInstance.OnConnected -= onConnected;
         bluetoothHelperInstance.OnConnectionFailed -= OnConnectionFailed;
         bluetoothHelperInstance.OnScanEnded -= OnScanEnded;

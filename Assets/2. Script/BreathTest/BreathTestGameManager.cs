@@ -2,10 +2,11 @@
 using System.Collections.Generic;
 using UnityEngine;
 using PulmoTrainer.Calibration;
+using PulmoTrainer.Telemetry;
 using UnityEngine.SceneManagement;
 using UnityEngine.InputSystem;
 
-public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver
+public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathPressureReceiver, ITrainingSource
 {
 
 
@@ -45,6 +46,37 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
     }
 
     void PulmoTrainer.Inputs.IBreathPressureReceiver.SetPressure(float pressure) => SetsensorData(pressure);
+
+    void ITrainingSource.Capture(ref TrainingFrame f)
+    {
+        // FINISH advances currStage before the result disappears. Keep that result on its own round.
+        int index = isEnteringFinish ? currStage - 1 : currStage;
+        bool valid = index >= 0 && index < completedMeasurements.Length;
+        int? round = valid ? (int?)(index + 1) : null;
+        bool ready = currState3 == TestGameState.INHALEREADY;
+        bool flight = currState3 == TestGameState.EXHALE && measurementEnded;
+        string phase = currState3 == TestGameState.INHALE ? "Inhale" :
+            currState3 == TestGameState.EXHALE && !measurementEnded ? "Exhale" : null;
+        bool active = ready || phase != null;
+        f.Context("BreathTest", round, Telemetry.State(currState3), phase,
+            active && isActiveAndEnabled && !PulmoTrainer.Training.TrainingEndSequence.IsInputBlocked,
+            active || flight ? balloonControl : null);
+        int completed = 0;
+        for (int i = 0; i < completedMeasurements.Length; i++)
+            if (completedMeasurements[i]) completed++;
+        f.Progress((float)completed / completedMeasurements.Length, targetValue: completedMeasurements.Length);
+        string measurement = phase ?? (flight ? "PostBreathFlight" : ready ? "Ready" :
+            currState3 == TestGameState.FINISH ? "Finish" : "Guide");
+        if (valid && (outtakeTime > 0f || completedMeasurements[index]))
+        {
+            BreathCalibration values = MeasurementAt(index);
+            f.Measurement(measurement, round, values.InhaleCapacity, values.ExhaleCapacity,
+                values.Fev1, values.InhalePressure, values.ExhalePressure);
+        }
+        else if (valid && intakeTime > 0f)
+            f.Measurement(measurement, round, maxInhaleCapacity[index], inhalePeak: maxInhalePressure[index]);
+        else f.Measurement(measurement, round);
+    }
 
     public float prevSensorData = 0;
 
@@ -119,6 +151,7 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
         }
         testView.SetStage(currStage);
 
+        Telemetry.Bind(this);
         StartCoroutine(CheckState());
 
         for (int i = 0; i < 3; i++)
@@ -146,6 +179,7 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
     {
         while (true)
         {
+            Telemetry.PressureUsed(this, sensorData);
             switch (currState3)
             {
                 case (TestGameState.TUTORIALGUIDE):
@@ -226,6 +260,7 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
                     if (sensorData <= -BreathStartThreshold)
                     {
                         currState3 = TestGameState.INHALE;
+                        Telemetry.BeginAttempt(this);
                         //BluetoothManager.instance.checkingBLE = false;
                     }
                     prevSensorData = sensorData;
@@ -301,6 +336,7 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
                         vrUiManager.HideExhaleHud();
                         vrUiManager.HideInhaleHud();
                         soundManager.ScoreBoardSound();
+                        Telemetry.StageClearTime(this, clearTime);
                         pressureLog?.logClearTime(clearTime.ToString());
                         currStage = currStage + 1;
                         //vrUiManager.SendMessage("ShowInhaleHud");
@@ -341,19 +377,24 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
     {
         if (measurementEnded || currState3 != TestGameState.INHALE) return;
         currState3 = TestGameState.EXHALE;
+        Telemetry.Observe(this);
         StartBalloonFlight();
     }
 
     public void SensorStart()
     {
         if (currState3 == TestGameState.INHALEREADY)
+        {
             currState3 = TestGameState.INHALE;
+            Telemetry.BeginAttempt(this);
+        }
     }
 
     public void toFinishState()
     {
         if (currState3 == TestGameState.FINISH) return;
         if (currState3 == TestGameState.EXHALE) EndMeasurement();
+        else if (currState3 == TestGameState.INHALE) Telemetry.EndAttempt(this, "FinishRequested");
         currState3 = BreathTestGameManager.TestGameState.FINISH;
         neutralDuration = 0f;
         if (balloon != null) balloon.CompleteFlight();
@@ -399,6 +440,13 @@ public class BreathTestGameManager : MonoBehaviour, PulmoTrainer.Inputs.IBreathP
             completedMeasurements[currStage] = true;
         StartBalloonFlight();
         balloon.SealBreathInput();
+        if (Telemetry.Enabled)
+        {
+            string reason = neutralDuration >= Mathf.Max(0.01f, breathEndHoldSeconds) ? "NeutralHold" :
+                outtakeTime >= Mathf.Max(0.1f, measurementTimeoutSeconds) ? "MeasurementTimeout" :
+                balloon.HasReachedFlightLimit ? "FlightLimit" : "FinishRequested";
+            Telemetry.EndAttempt(this, reason);
+        }
     }
 
     private void CheckFlightEnd()

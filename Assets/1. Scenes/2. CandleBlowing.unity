@@ -3319,6 +3319,7 @@ GameObject:
   m_Component:
   - component: {fileID: 324132446}
   - component: {fileID: 324132445}
+  - component: {fileID: 324132447}
   m_Layer: 0
   m_Name: GameManager
   m_TagString: Untagged
@@ -3338,11 +3339,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2c64ad893d8814de2a97f4e42944f512, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  maxIntake: -4000
-  maxFev1: 1000
-  maxFvc: 1100
-  maxInhalePressure: -400
-  maxExhalePressure: 300
+  calibratedInhaleCapacity: -4000
+  calibratedFev1: 1000
+  calibratedExhaleCapacity: 1100
+  calibratedInhalePressure: -400
+  calibratedExhalePressure: 300
   accelerationRatio: 10
   sensorToIntakeRatio: 1
   sensorToOuttakeRatio: 3
@@ -3366,6 +3367,21 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &324132447
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 324132444}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 16651d0d9b9d487ea1679af8d3c2f34f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: CommonAD::PulmoTrainer.Training.TrainingEndSequence
+  narrationSource: {fileID: 0}
+  endingNarration: {fileID: 0}
+  postNarrationDelay: 0.5
 --- !u!1001 &341723300
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -3860,6 +3876,8 @@ MonoBehaviour:
   timeOut: 110
   sensorText: {fileID: 1772379290}
   vrSensorText: {fileID: 1842094806}
+  firstPressureTimeoutSeconds: 5
+  reconnectDelaySeconds: 3
   checkingBLE: 1
   logging: {fileID: 1485017197}
   currGameManager: {fileID: 1892276479}
@@ -4418,7 +4436,6 @@ MonoBehaviour:
   - {fileID: 2143202481}
   candleGameManager: {fileID: 1892276483}
   uiManager: {fileID: 1592107275}
-  candlesForOff: 0
   tiltRatio: 200
   airPerOffcandle: 300
   minimumEffectiveIntensity: 0
@@ -5393,6 +5410,7 @@ MonoBehaviour:
   soundManager: {fileID: 0}
   showStarSource: {fileID: 0}
   offCandleTxt: {fileID: 0}
+  candleCountPanel: {fileID: 0}
   currStage: 1
   Stars:
   - {fileID: 1642225934}
@@ -8398,7 +8416,6 @@ MonoBehaviour:
   - {fileID: 872376005}
   candleGameManager: {fileID: 1892276483}
   uiManager: {fileID: 1592107275}
-  candlesForOff: 0
   tiltRatio: 200
   airPerOffcandle: 300
   minimumEffectiveIntensity: 0
@@ -9519,7 +9536,6 @@ MonoBehaviour:
   - {fileID: 905062533}
   candleGameManager: {fileID: 1892276483}
   uiManager: {fileID: 1592107275}
-  candlesForOff: 0
   tiltRatio: 200
   airPerOffcandle: 300
   minimumEffectiveIntensity: 0
@@ -10109,7 +10125,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: Exhaled Air
+  m_Text: "\uB0B4\uC270 \uACF5\uAE30"
 --- !u!222 &1141896267
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -10838,7 +10854,6 @@ MonoBehaviour:
   - {fileID: 2028125280}
   candleGameManager: {fileID: 1892276483}
   uiManager: {fileID: 1592107275}
-  candlesForOff: 0
   tiltRatio: 200
   airPerOffcandle: 300
   minimumEffectiveIntensity: 0
@@ -11647,7 +11662,7 @@ RectTransform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1261301899}
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -395, y: 262.5, z: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -13271,7 +13286,6 @@ MonoBehaviour:
   - {fileID: 310215139}
   candleGameManager: {fileID: 1892276483}
   uiManager: {fileID: 1592107275}
-  candlesForOff: 0
   tiltRatio: 200
   airPerOffcandle: 300
   minimumEffectiveIntensity: 0
@@ -14262,7 +14276,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: Inhaled Air
+  m_Text: "\uB9C8\uC2E0 \uACF5\uAE30"
 --- !u!222 &1499125852
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -18951,6 +18965,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   outtakeTime: 0
+  breathEndThreshold: 0.2
+  breathEndHoldSeconds: 0.35
+  attemptTimeoutSeconds: 20
   isGuiding: 0
   inhaleReady: 0
   exhaleReady: 0

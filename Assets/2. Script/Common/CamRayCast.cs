@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
+using PulmoTrainer.Clinical;
 
 public class CamRayCast : MonoBehaviour
 {
@@ -80,6 +81,11 @@ public class CamRayCast : MonoBehaviour
                 switch (hit.collider.gameObject.tag)
                 {
                     case ("TOMAIN"):
+                        if (ClinicalFlow.IsTraining)
+                        {
+                            ClinicalFlow.ReturnToMenu();
+                            yield break;
+                        }
                         SceneManager.LoadScene("0. StartScene", LoadSceneMode.Single);
                         break;
                     case ("ROCKETGAME"):
@@ -117,6 +123,11 @@ public class CamRayCast : MonoBehaviour
                         }
                         break;
                     case ("ENDGAME"):
+                        if (ClinicalFlow.IsTraining)
+                        {
+                            ClinicalFlow.ReturnToMenu();
+                            yield break;
+                        }
 #if UNITY_EDITOR
                         UnityEditor.EditorApplication.isPlaying = false;
 

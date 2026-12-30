@@ -27,6 +27,7 @@ public class CandleControl2 : MonoBehaviour
     public bool IsFullyExtinguished => candleFires != null && candleFires.Length > 0 &&
         extinguishedCount >= candleFires.Length;
     public int ExtinguishedCount => extinguishedCount;
+    internal float EffectiveDifficulty => Mathf.Max(0.01f, difficultyMultiplier);
     public int candlesForOff => extinguishedCount;
     public float DoseProgress => requiredExhaledAir > 0f
         ? Mathf.Clamp01(accumulatedExhaledAir / requiredExhaledAir) : 0f;

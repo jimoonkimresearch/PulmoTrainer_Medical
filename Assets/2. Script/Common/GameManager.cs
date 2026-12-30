@@ -7,6 +7,8 @@ using System;
 using UnityEngine.Serialization;
 using PulmoTrainer.Calibration;
 using PulmoTrainer.Training;
+using PulmoTrainer.Telemetry;
+using PulmoTrainer.Clinical;
 
 
 [RequireComponent(typeof(TrainingEndSequence))]
@@ -95,6 +97,7 @@ public class GameManager : MonoBehaviour
         else if (instance != this)
         {
             Destroy(this.gameObject);
+            return; // A duplicate in a game scene must not reseed this training.
         }
 
         if (PlayerPrefs.GetInt("IsSeedSet", 0) == 0)
@@ -143,6 +146,7 @@ public class GameManager : MonoBehaviour
         calibratedExhaleCapacity = calibration.ExhaleCapacity;
         calibratedExhalePressure = calibration.ExhalePressure;
         calibratedFev1 = calibration.Fev1;
+        Telemetry.CalibrationApplied(this);
     }
 
     public void LoadGameData()
@@ -342,11 +346,27 @@ public class GameManager : MonoBehaviour
         if (trainingEndRequested) return;
         trainingEndRequested = true;
         EnsureTrainingEndSequence();
+        Telemetry.CompleteTraining();
+        if (ClinicalFlow.IsTraining)
+        {
+            // The clinical app stays open. Advance the legacy preference here,
+            // never on a back action during the third game or during menu exit.
+            try
+            {
+                PlayerPrefs.SetInt("SceneSeed", loadSceneSeed + 1);
+                PlayerPrefs.Save();
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning("Game order preference save failed: " + error.GetType().Name);
+            }
+        }
         trainingEndSequence.Begin();
     }
 
     private void OnApplicationQuit()
     {
+        if (instance != this || ClinicalFlow.IsTraining) return;
         SaveGameData();
         PlayerPrefs.SetInt("SaveCount", saveCount);
         if(currScenePlayed == 3)
