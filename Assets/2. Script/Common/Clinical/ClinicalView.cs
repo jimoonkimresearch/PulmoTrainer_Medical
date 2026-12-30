@@ -1,0 +1,269 @@
+using System;
+using System.Collections;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using static PulmoTrainer.Clinical.ClinicalLayout;
+
+namespace PulmoTrainer.Clinical
+{
+    internal sealed class ClinicalView : MonoBehaviour
+    {
+        internal event Action<ParticipantRecord> Submitted;
+        internal event Action StartRequested, AlignRequested, ExportRequested;
+        internal event Action BackRequested, ReassignRequested;
+
+        private ClinicalLayout ui;
+        private Action goBack;
+        private Coroutine staffHold;
+        private RectTransform page;
+        private int nextSession;
+
+        private void Awake() => ui = new ClinicalLayout(transform);
+        private void LateUpdate() => ui.FitScreen();
+        private void OnDestroy() => ui?.Dispose();
+
+        private void Page(string name, Action back = null, bool landscape = false)
+        {
+            CancelHold();
+            goBack = back;
+            page = ui.NewPage(name, landscape);
+        }
+
+        internal void HandleBack()
+        {
+            if (!TouchScreenKeyboard.visible) goBack?.Invoke();
+        }
+
+        private void Back() => BackRequested?.Invoke();
+
+        private void Heading(string title, string detail)
+        {
+            ui.Label(page, "PulmoTrainer", 29, 610, 60, 30, Accent, true, TextAnchor.MiddleLeft);
+            ui.Label(page, title, 98, 610, 82, 48, Ink, true, TextAnchor.MiddleLeft);
+            ui.Label(page, detail, 182, 610, 95, 25, Secondary, false, TextAnchor.UpperLeft);
+        }
+
+        private void Actions(string title, Action accept, string back = "취소")
+        {
+            ui.Button(page, title, 947, 620, 110, accept);
+            ui.Button(page, back, 1072, 620, 90, HandleBack, false, 28);
+        }
+
+        internal void ShowRegistration(ParticipantRecord previous)
+        {
+            if (previous == null)
+            {
+                Form(null, false);
+                return;
+            }
+
+            Page("Staff confirmation", Back);
+            Heading("연구진용 재배정", "기존 기록은 보존됩니다. 대상자가 바뀌면 이전 자료는\n내보내기에서 제외되므로 먼저 회수해 주세요.");
+            ui.Label(page, "현재 배정된 연구대상자 번호를 입력해 주세요.", 388, 610, 98, 28, Ink, true);
+            var number = ui.Field(page, "현재 연구대상자 번호", "병원 코드를 제외한 번호", "", 509, 19, true);
+            var error = ui.Label(page, "", 659, 610, 90, 26, Warning);
+            Actions("번호 확인 후 재배정", () =>
+            {
+                if (!string.Equals(number.text.Trim(), previous.ParticipantNumber, StringComparison.OrdinalIgnoreCase))
+                {
+                    error.text = "기존 연구대상자 번호를 확인해 주세요.";
+                    return;
+                }
+                Form(null, true);
+            });
+        }
+
+        private void Form(ParticipantRecord draft, bool reassign)
+        {
+            Page("Registration", reassign ? (Action)Back : CloseFirstRegistration);
+            Heading(reassign ? "새 배정 정보" : "연구대상자 등록",
+                "의료진이 연구용 번호로 등록해 주세요.\n이름, 생년월일, 연락처, 의무기록번호는 입력하지 마세요.");
+            var sites = ParticipantRecord.SiteNames;
+            int site = draft == null ? -1 : Array.IndexOf(sites, draft.SiteName);
+
+            ui.Label(page, "참여병원", 270, 608, 42, 25, Ink, true, TextAnchor.MiddleLeft);
+            Image pick = ui.Panel(page, "Site", 316, 620, 86, Color.white);
+            pick.raycastTarget = true;
+            var picker = pick.gameObject.AddComponent<Button>();
+            picker.targetGraphic = pick;
+            var caption = ui.Label(pick.transform, site < 0 ? "병원 선택" : sites[site],
+                0, 566, 86, 29, Ink, false, TextAnchor.MiddleLeft);
+            ui.Label(pick.transform, "▼", 0, 566, 86, 25, Accent, false, TextAnchor.MiddleRight);
+            picker.onClick.AddListener(() => ChooseSite(sites, i =>
+            {
+                site = i;
+                caption.text = sites[i];
+            }));
+
+            var number = ui.Field(page, "연구대상자 번호", "예: 001", draft?.ParticipantNumber, 410, 19, true);
+            var device = ui.Field(page, "호흡훈련기 번호", "본체에 부착된 일련번호", draft?.DeviceId, 550, 40);
+            var disease = ui.Field(page, "대상 질환", "진단명", draft?.Diagnosis ?? "뇌성마비", 690, 64);
+            var level = ui.Field(page, "중증도", "예: GMFCS Level II", draft?.Severity, 830, 64);
+            var message = ui.Label(page, "", 968, 620, 94, 24, Warning);
+            ui.Button(page, "입력 내용 확인", 1072, 620, 96, () =>
+            {
+                if (ParticipantRecord.TryCreate(site, number.text, device.text, disease.text, level.text,
+                    out var record, out var error)) Review(record, reassign);
+                else message.text = error;
+            });
+            if (reassign) ui.Button(page, "취소", 33, 132, 60, Back, false, 24, 243);
+        }
+
+        private static void CloseFirstRegistration()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            Application.Quit();
+#endif
+        }
+
+        private void ChooseSite(string[] sites, Action<int> select)
+        {
+            Action previous = goBack;
+            Image blocker = ui.Panel(page, "Dropdown backdrop", -1000, 3600, 3600, Color.clear, rounded: false);
+            blocker.raycastTarget = true;
+            void Close()
+            {
+                goBack = previous;
+                blocker.gameObject.SetActive(false);
+                Destroy(blocker.gameObject);
+            }
+            goBack = Close;
+            blocker.gameObject.AddComponent<Button>().onClick.AddListener(Close);
+            Image menu = ui.Panel(blocker.transform, "Sites", 1408, 620, 20 + sites.Length * 96, Ink);
+            for (int i = 0; i < sites.Length; ++i)
+            {
+                int index = i;
+                ui.Button(menu.transform, sites[index], 12 + i * 96, 596, 90, () =>
+                {
+                    select(index);
+                    Close();
+                }, false, 29);
+            }
+        }
+
+        private void Review(ParticipantRecord record, bool reassign)
+        {
+            Page("Review", () => Form(record, reassign));
+            Heading("입력 내용 확인", "연구 코드: " + record.ParticipantCode + "\n연구대상자와 훈련기 본체의 번호를 확인해 주세요.");
+            ui.Panel(page, "Review card", 264, 640, 653, Color.white);
+            void Row(string title, string value, float y, float h)
+            {
+                ui.Label(page, title, y, 582, 36, 23, Secondary, false, TextAnchor.MiddleLeft);
+                ui.Label(page, value, y + 36, 582, h, 26, Ink, true, TextAnchor.UpperLeft);
+            }
+            Row("참여병원", record.SiteName, 289, 52);
+            Row("연구대상자 번호", record.ParticipantNumber, 386, 52);
+            Row("호흡훈련기 번호", record.DeviceId, 483, 83);
+            Row("대상 질환", record.Diagnosis, 606, 113);
+            Row("중증도", record.Severity, 756, 113);
+            Actions(reassign ? "재배정 완료" : "등록 완료", () => Submitted?.Invoke(record), "수정하기");
+        }
+
+        internal void ShowMenu(int session)
+        {
+            nextSession = session;
+            Page("Menu");
+            var title = Rect(page, "PulmoTrainer", 48, 620, 100);
+            var footer = Rect(page, "Export", 1070, 620, 100);
+            ui.PinToSafeArea(title, footer);
+            for (int i = 0; i < 5; ++i)
+            {
+                float h = 82 - Mathf.Abs(2 - i) * 27;
+                ui.Panel(title, "Breath", 50 - h / 2, 11, h, Accent, -212 + i * 18, false);
+            }
+            ui.Label(title, "PulmoTrainer", 0, 410, 100, 49, Ink, true, x: 52);
+            EnableStaffHold(title);
+
+            ui.Panel(page, "Session", 309, 620, 397, Color.white);
+            ui.Label(page, "현재 훈련 회기", 355, 580, 60, 32, Secondary, true);
+            ui.Label(page, session + "회차", 414, 580, 158, 99, Ink, true);
+            ui.Label(page, session > 12 ? "추가 훈련" : "기본 훈련 12회", 579, 560, 70, 28, Accent, true);
+            ui.Button(page, "훈련 실행", 749, 620, 137, () => StartRequested?.Invoke(), size: 42);
+            ui.Button(footer, "데이터 내보내기", 0, 356, 90, ConfirmExport, false, 27);
+        }
+
+        private void EnableStaffHold(RectTransform title)
+        {
+            var hit = title.gameObject.AddComponent<Image>();
+            hit.color = Color.clear;
+            var trigger = title.gameObject.AddComponent<EventTrigger>();
+            void On(EventTriggerType type, Action action)
+            {
+                var entry = new EventTrigger.Entry { eventID = type };
+                entry.callback.AddListener(_ => action());
+                trigger.triggers.Add(entry);
+            }
+            On(EventTriggerType.PointerDown, () =>
+            {
+                CancelHold();
+                staffHold = StartCoroutine(HoldTitle());
+            });
+            On(EventTriggerType.PointerUp, CancelHold);
+            On(EventTriggerType.PointerExit, CancelHold);
+        }
+
+        private IEnumerator HoldTitle()
+        {
+            yield return new WaitForSecondsRealtime(5f);
+            staffHold = null;
+            ReassignRequested?.Invoke();
+        }
+
+        private void CancelHold()
+        {
+            if (staffHold != null) StopCoroutine(staffHold);
+            staffHold = null;
+        }
+
+        private void ConfirmExport()
+        {
+            Page("Export confirmation", () => ShowMenu(nextSession));
+            Heading("데이터 내보내기", "연구진이 자료를 회수할 때 사용해 주세요.");
+            ui.Label(page, "현재 대상자의 등록 정보와 훈련 기록을\nZIP 파일로 저장합니다.\n\n휴대전화의 다운로드 폴더 등\n연구진이 지정한 위치를 선택해 주세요.",
+                361, 630, 385, 31, Ink);
+            Actions("내보내기", () => ExportRequested?.Invoke());
+        }
+
+        internal void ShowRotate()
+        {
+            Page("Rotate", Back);
+            Heading("훈련 준비", "스마트폰을 가로 방향으로 돌려 주세요.");
+            ui.Panel(page, "Phone", 451, 424, 237, Accent);
+            ui.Panel(page, "Screen", 467, 392, 205, Background);
+            ui.Label(page, "가로 화면", 482, 370, 174, 39, Accent, true);
+            ui.Button(page, "돌아가기", 1050, 460, 100, Back, false);
+        }
+
+        internal void ShowAlign()
+        {
+            Page("Align", Back, true);
+            ui.Label(page, "정면 맞추기", 34, 1060, 83, 48, Accent, true);
+            ui.Label(page, "스마트폰을 가로로 세우고, 환아가 편안하게 바라볼 정면을 향하도록 맞춰주세요.",
+                142, 1010, 138, 38, Ink, true);
+            ui.Label(page, "좌우 정면은 앱에서 설정합니다. 상하 각도와 좌우 기울기는 편안한 자세에 맞춰 주세요.",
+                304, 1030, 100, 26, Secondary);
+            ui.Button(page, "정면 설정 및 시작", 439, 616, 118, () => AlignRequested?.Invoke(), size: 38, x: 164);
+            ui.Button(page, "돌아가기", 439, 280, 118, Back, false, 30, -307);
+        }
+
+        internal void ShowBusy(string message)
+        {
+            bool wide = Screen.width > Screen.height;
+            Page("Working", null, wide);
+            ui.Label(page, "PulmoTrainer", wide ? 155 : 413, 620, 90, 44, Accent, true);
+            ui.Label(page, message, wide ? 245 : 503, 624, 205, 30, Ink);
+        }
+
+        internal void ShowError(string message) => ShowNotice("확인해 주세요", message);
+
+        internal void ShowNotice(string title, string message)
+        {
+            bool wide = Screen.width > Screen.height;
+            Page("Notice", Back, wide);
+            ui.Label(page, title, wide ? 49 : 234, 620, 109, 42, Ink, true);
+            ui.Label(page, message, wide ? 167 : 360, wide ? 980 : 620, wide ? 245 : 410, 30, Secondary);
+            ui.Button(page, "돌아가기", wide ? 457 : 975, 560, 109, Back);
+        }
+    }
+}
