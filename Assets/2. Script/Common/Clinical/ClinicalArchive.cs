@@ -29,7 +29,7 @@ namespace PulmoTrainer.Clinical
 
         private static readonly string[] SessionFiles =
         {
-            "participant.json", "events.csv", "frame_telemetry.csv", "session.status",
+            "participant.json", "participant.json.tmp", "events.csv", "frame_telemetry.csv", "session.status",
             "session.status.tmp", "recording.failed"
         };
         private readonly byte[] buffer = new byte[128 * 1024];
@@ -39,6 +39,7 @@ namespace PulmoTrainer.Clinical
         private readonly byte[] schema;
         private readonly HashSet<string> sessions = new HashSet<string>();
         private ZipArchive zip;
+        internal bool NeedsReview { get; private set; }
 
         internal ClinicalArchive(ClinicalRegistry registry, string legacyRoot, string version, byte[] schema)
         {
@@ -63,8 +64,7 @@ namespace PulmoTrainer.Clinical
                 {
                     if (!int.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out _))
                         continue;
-                    var record = ClinicalRegistry.Read(dir);
-                    if (record.ParticipantCode == manifest.participantCode)
+                    if (ReadCode(dir) == manifest.participantCode)
                         AddFile(dir, "participant.json", "Registrations/" + Path.GetFileName(dir) + "/");
                 }
 
@@ -89,6 +89,17 @@ namespace PulmoTrainer.Clinical
             return sessions.Count;
         }
 
+        private string ReadCode(string dir)
+        {
+            try { return ClinicalRegistry.Read(dir).ParticipantCode; }
+            catch (Exception error) when (error is InvalidDataException || error is ArgumentException ||
+                                          error is FileNotFoundException)
+            {
+                NeedsReview = true;
+                return null;
+            }
+        }
+
         private void AddTextLogs(string root, string prefix)
         {
             string dir = Path.Combine(root, "Log");
@@ -111,9 +122,19 @@ namespace PulmoTrainer.Clinical
                     allOwned = false;
                     continue;
                 }
-                if (File.Exists(Path.Combine(dir, "participant.json")) &&
-                    ClinicalRegistry.Read(dir).ParticipantCode != manifest.participantCode)
-                    throw new InvalidDataException("Conflicting session assignment.");
+                // Interrupted writes in the participant's private directory are
+                // evidence too. Never guess ownership in the shared legacy root.
+                if (File.Exists(Path.Combine(dir, "participant.json")))
+                {
+                    string code = ReadCode(dir);
+                    if ((code != null || legacy) && code != manifest.participantCode)
+                    {
+                        NeedsReview = true;
+                        allOwned = false;
+                        continue;
+                    }
+                }
+                else if (!legacy) NeedsReview = true;
                 if (!sessions.Add(id)) throw new InvalidDataException("Duplicate session directory.");
                 any = true;
                 foreach (string name in SessionFiles)
@@ -163,7 +184,7 @@ namespace PulmoTrainer.Clinical
             while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
             {
                 output.Write(buffer, 0, count);
-                sha.TransformBlock(buffer, 0, count, null, 0);
+                sha.TransformBlock(buffer, 0, count, buffer, 0);
                 size += count;
             }
             sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
