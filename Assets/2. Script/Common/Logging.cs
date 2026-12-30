@@ -38,7 +38,7 @@ public class Logging : MonoBehaviour
     {
         //path = pathForDocumentsFile("pressurelog.txt");
         //directoryInfo = new DirectoryInfo(path);
-        directory = Application.persistentDataPath + "/Log";
+        directory = TrainingTelemetryLogger.LegacyDirectory ?? Path.Combine(Application.persistentDataPath, "Log");
         path = directory + "/log.txt";
         if (PlayerPrefs.GetInt("LogFileCount") != 1)
             count = PlayerPrefs.GetInt("LogFileCount");

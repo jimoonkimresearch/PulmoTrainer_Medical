@@ -34,12 +34,13 @@ namespace PulmoTrainer.Telemetry
         private double phaseStart, trainingStart, pauseStart;
         private bool paused, closing;
 
-        internal TelemetrySession(string root, float flushInterval, double staleAfterSeconds = 1.0)
+        internal TelemetrySession(string root, float flushInterval, double staleAfterSeconds = 1.0,
+            Clinical.ParticipantRecord registration = null)
         {
             Pressure = new PressureTelemetrySource(staleAfterSeconds);
             interval = flushInterval;
             nextFlush = interval;
-            files = new TelemetryFiles(root);
+            files = new TelemetryFiles(root, registration);
             try
             {
                 Emit("SessionStart");

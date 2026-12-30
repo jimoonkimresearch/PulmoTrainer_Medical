@@ -54,9 +54,9 @@ namespace PulmoTrainer.Telemetry
         private int anchorIndex = -1;
         private double anchorTime;
 
-        internal TelemetryFiles(string root)
+        internal TelemetryFiles(string root, Clinical.ParticipantRecord registration = null)
         {
-            Run = new ClinicalRun(root);
+            Run = new ClinicalRun(root, registration);
             string folder = Run.Folder;
             try
             {

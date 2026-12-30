@@ -30,7 +30,7 @@ namespace PulmoTrainer.Telemetry
         }
 
         internal static void Start(string root, float interval, double staleAfterSeconds = 1.0,
-            bool keepLegacyTextLogs = true)
+            bool keepLegacyTextLogs = true, Clinical.ParticipantRecord registration = null)
         {
             if (Enabled) return;
             keepLegacy = keepLegacyTextLogs;
@@ -40,7 +40,7 @@ namespace PulmoTrainer.Telemetry
                 if (previous.Length != 0) Debug.LogWarning("[PulmoTelemetry] Last recording failure: " + previous);
             }
             catch (Exception) { /* A preference failure must not prevent starting the CSV files. */ }
-            try { session = new TelemetrySession(root, interval, staleAfterSeconds); }
+            try { session = new TelemetrySession(root, interval, staleAfterSeconds, registration); }
             catch (Exception e) { Fail(e); }
         }
 

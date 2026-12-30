@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using PulmoTrainer.Clinical;
 
 namespace PulmoTrainer.Telemetry
 {
@@ -25,13 +26,19 @@ namespace PulmoTrainer.Telemetry
 
         private static string Utc() => DateTime.UtcNow.ToString("O", Invariant);
 
-        internal ClinicalRun(string root)
+        internal ClinicalRun(string root, ParticipantRecord registration = null)
         {
             if (string.IsNullOrWhiteSpace(root)) throw new IOException("Unavailable persistent directory");
             string parent = Path.Combine(root, "Telemetry");
             Directory.CreateDirectory(parent);
             string codeFile = Path.Combine(root, "participant.txt");
-            if (File.Exists(codeFile))
+            if (registration != null)
+            {
+                if (!registration.IsValid()) throw new InvalidDataException("Invalid session assignment.");
+                Participant = registration.ParticipantCode;
+                Number = NextNumber(root, Participant);
+            }
+            else if (File.Exists(codeFile))
             {
                 string code = new FileInfo(codeFile).Length <= 64
                     ? File.ReadAllText(codeFile).Trim() : string.Empty;
@@ -47,7 +54,11 @@ namespace PulmoTrainer.Telemetry
             Folder = Path.Combine(parent, Id);
             if (Directory.Exists(Folder)) throw new IOException("Duplicate session directory");
             Directory.CreateDirectory(Folder);
+            if (registration != null) ClinicalRegistry.WriteSnapshot(Folder, registration);
         }
+
+        internal static int NextNumber(string root, string code)
+            => checked(LastCompleted(Path.Combine(root, "Telemetry"), code) + 1);
 
         private static bool ValidCode(string code)
         {
@@ -64,6 +75,7 @@ namespace PulmoTrainer.Telemetry
         private static int LastCompleted(string parent, string code)
         {
             int last = Math.Max(0, PlayerPrefs.GetInt(CounterPrefix + code, 0));
+            if (!Directory.Exists(parent)) return last;
             // Reconcile a crash between publishing the completion and saving
             // preferences. Only read the tiny final markers, never the frame logs.
             foreach (string dir in Directory.EnumerateDirectories(parent))

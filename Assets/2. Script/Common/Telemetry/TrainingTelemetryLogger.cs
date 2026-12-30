@@ -1,5 +1,7 @@
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using System.IO;
+using PulmoTrainer.Clinical;
 
 namespace PulmoTrainer.Telemetry
 {
@@ -8,28 +10,55 @@ namespace PulmoTrainer.Telemetry
     internal sealed class TrainingTelemetryLogger : MonoBehaviour
     {
         private static TrainingTelemetryLogger owner;
+        internal static string LegacyDirectory { get; private set; }
+        internal static bool RecordingFailed { get; private set; }
+        private static GameObject host;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             owner = null;
+            host = null;
+            LegacyDirectory = null;
+            RecordingFailed = false;
             Telemetry.Shutdown("RuntimeReset");
         }
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        private static void Bootstrap()
+#if UNITY_EDITOR
+        // Keep direct Play on a game scene useful without starting a session on the menu.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void DirectPlay()
         {
-            if (owner != null) return;
-            var settings = Resources.Load<TelemetrySettings>("TrainingTelemetrySettings");
-            if (settings == null || !settings.RecordTelemetry) return;
-            Telemetry.Start(Application.persistentDataPath, settings.FlushInterval,
-                settings.PressureStaleAfterSeconds, settings.KeepLegacyTextLogs);
+            if (SceneManager.GetActiveScene().name != "ClinicalMenu")
+                BeginTraining(Application.persistentDataPath, null);
+        }
+#endif
 
-            var host = new GameObject(nameof(TrainingTelemetryLogger));
+        internal static void BeginTraining(string root, ParticipantRecord registration)
+        {
+            if (host != null) return;
+            RecordingFailed = false;
+            LegacyDirectory = Path.Combine(root, "Log");
+            var settings = Resources.Load<TelemetrySettings>("TrainingTelemetrySettings");
+            if (settings != null && !settings.RecordTelemetry) return;
+            if (settings != null)
+                Telemetry.Start(root, settings.FlushInterval, settings.PressureStaleAfterSeconds,
+                    settings.KeepLegacyTextLogs, registration);
+            else Debug.LogError("[PulmoTelemetry] Missing TrainingTelemetrySettings.");
+
+            host = new GameObject(nameof(TrainingTelemetryLogger));
             DontDestroyOnLoad(host);
             owner = host.AddComponent<TrainingTelemetryLogger>();
             SceneManager.sceneUnloaded += OnSceneUnloaded;
+        }
+
+        internal static void EndTraining()
+        {
+            if (owner != null) owner.Shutdown("ReturnToMenu");
+            if (host != null) Destroy(host);
+            host = null;
+            LegacyDirectory = null;
         }
 
         private static void OnSceneUnloaded(Scene scene) => Telemetry.ExitScene(scene.handle);
@@ -40,6 +69,7 @@ namespace PulmoTrainer.Telemetry
             if (!Telemetry.Enabled)
             {
                 // Do not run OnGUI in normal training or when recording is off.
+                RecordingFailed = true;
                 gameObject.AddComponent<RecordingFailureNotice>();
                 Shutdown("RecordingFailure");
             }
