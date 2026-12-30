@@ -28,7 +28,7 @@ namespace PulmoTrainer.Clinical
         internal string InstallationId => installationId;
         internal int Revision => revision;
 
-        private static bool ValidText(string text, int length)
+        internal static bool ValidText(string text, int length)
         {
             if (string.IsNullOrWhiteSpace(text) || text.Length > length) return false;
             foreach (char c in text) if (char.IsControl(c)) return false;
@@ -49,6 +49,8 @@ namespace PulmoTrainer.Clinical
                 error = "연구대상자 번호는 숫자를 포함해 영문·숫자·하이픈·밑줄로 19자 이내로 입력해주세요.";
             else if (!ValidText(device, 40))
                 error = "기기 본체의 호흡훈련기 번호를 40자 이내로 입력해주세요.";
+            else if (string.IsNullOrWhiteSpace(level))
+                error = "중증도를 선택해 주세요.";
             else if (!ValidText(disease, 64) || !ValidText(level, 64))
                 error = "대상 질환과 중증도를 각각 64자 이내로 입력해주세요. 개인정보는 제외해주세요.";
             else

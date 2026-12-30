@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -18,6 +19,7 @@ namespace PulmoTrainer.Clinical
         private Coroutine staffHold;
         private RectTransform page;
         private int nextSession;
+        private ClinicalDiagnosis[] diagnoses;
 
         private void Awake() => ui = new ClinicalLayout(transform);
         private void LateUpdate() => ui.FitScreen();
@@ -50,8 +52,14 @@ namespace PulmoTrainer.Clinical
             ui.Button(page, back, 1072, 620, 90, HandleBack, false, 28);
         }
 
-        internal void ShowRegistration(ParticipantRecord previous)
+        internal void ShowRegistration(ParticipantRecord previous, ClinicalDiagnosis[] options)
         {
+            if (!ClinicalDiagnosis.ValidOptions(options))
+            {
+                ShowError("진단명 또는 중증도 목록을 확인할 수 없습니다.\n연구진에게 알려 주세요.");
+                return;
+            }
+            diagnoses = options;
             if (previous == null)
             {
                 Form(null, false);
@@ -82,28 +90,47 @@ namespace PulmoTrainer.Clinical
             var sites = ParticipantRecord.SiteNames;
             int site = draft == null ? -1 : Array.IndexOf(sites, draft.SiteName);
 
-            ui.Label(page, "참여병원", 270, 608, 42, 25, Ink, true, TextAnchor.MiddleLeft);
-            Image pick = ui.Panel(page, "Site", 316, 620, 86, Color.white);
-            pick.raycastTarget = true;
-            var picker = pick.gameObject.AddComponent<Button>();
-            picker.targetGraphic = pick;
-            var caption = ui.Label(pick.transform, site < 0 ? "병원 선택" : sites[site],
-                0, 566, 86, 29, Ink, false, TextAnchor.MiddleLeft);
-            ui.Label(pick.transform, "▼", 0, 566, 86, 25, Accent, false, TextAnchor.MiddleRight);
-            picker.onClick.AddListener(() => ChooseSite(sites, i =>
-            {
-                site = i;
-                caption.text = sites[i];
-            }));
-
+            var names = Array.ConvertAll(diagnoses, option => option.Name);
+            int diagnosis = draft == null ? 0 : Array.IndexOf(names, draft.Diagnosis);
+            if (diagnosis < 0) diagnosis = 0;
+            string severity = draft?.Diagnosis == names[diagnosis] ? draft.Severity : null;
+            var message = ui.Label(page, "", 968, 620, 94, 26, Warning);
+            Text hospital = null, disease = null, level = null;
+            hospital = ui.Choice(page, "참여병원", site < 0 ? "병원 선택" : sites[site], 270,
+                () => Choose(sites, site, 270, i =>
+                {
+                    site = i;
+                    hospital.text = sites[i];
+                    message.text = "";
+                }));
             var number = ui.Field(page, "연구대상자 번호", "예: 001", draft?.ParticipantNumber, 410, 19, true);
             var device = ui.Field(page, "호흡훈련기 번호", "본체에 부착된 일련번호", draft?.DeviceId, 550, 40);
-            var disease = ui.Field(page, "대상 질환", "진단명", draft?.Diagnosis ?? "뇌성마비", 690, 64);
-            var level = ui.Field(page, "중증도", "예: GMFCS Level II", draft?.Severity, 830, 64);
-            var message = ui.Label(page, "", 968, 620, 94, 24, Warning);
+            disease = ui.Choice(page, "진단명", names[diagnosis], 690,
+                () => Choose(names, diagnosis, 690, i =>
+                {
+                    if (diagnosis == i) return;
+                    diagnosis = i;
+                    disease.text = names[i];
+                    severity = null;
+                    level.text = "중증도 선택";
+                    message.text = "";
+                }));
+            level = ui.Choice(page, "중증도", severity ?? "중증도 선택", 830, () =>
+            {
+                var levels = diagnoses[diagnosis].Levels;
+                int selected = -1;
+                for (int i = 0; i < levels.Count; i++)
+                    if (levels[i] == severity) selected = i;
+                Choose(levels, selected, 830, i =>
+                {
+                    severity = levels[i];
+                    level.text = severity;
+                    message.text = "";
+                });
+            });
             ui.Button(page, "입력 내용 확인", 1072, 620, 96, () =>
             {
-                if (ParticipantRecord.TryCreate(site, number.text, device.text, disease.text, level.text,
+                if (ParticipantRecord.TryCreate(site, number.text, device.text, names[diagnosis], severity,
                     out var record, out var error)) Review(record, reassign);
                 else message.text = error;
             });
@@ -117,10 +144,13 @@ namespace PulmoTrainer.Clinical
 #endif
         }
 
-        private void ChooseSite(string[] sites, Action<int> select)
+        private void Choose(IReadOnlyList<string> items, int selected, float top, Action<int> select)
         {
+            const int pageSize = 5;
+            int first = Math.Max(0, selected) / pageSize * pageSize;
             Action previous = goBack;
-            Image blocker = ui.Panel(page, "Dropdown backdrop", -1000, 3600, 3600, Color.clear, rounded: false);
+            Image blocker = ui.Panel(page, "Dropdown backdrop", -1000, 3600, 3600,
+                new Color32(13, 37, 56, 64), rounded: false);
             blocker.raycastTarget = true;
             void Close()
             {
@@ -130,16 +160,41 @@ namespace PulmoTrainer.Clinical
             }
             goBack = Close;
             blocker.gameObject.AddComponent<Button>().onClick.AddListener(Close);
-            Image menu = ui.Panel(blocker.transform, "Sites", 1408, 620, 20 + sites.Length * 96, Ink);
-            for (int i = 0; i < sites.Length; ++i)
+            Image menu = null;
+            void Draw()
             {
-                int index = i;
-                ui.Button(menu.transform, sites[index], 12 + i * 96, 596, 90, () =>
+                if (menu != null)
                 {
-                    select(index);
-                    Close();
-                }, false, 29);
+                    menu.gameObject.SetActive(false);
+                    Destroy(menu.gameObject);
+                }
+                int count = Math.Min(pageSize, items.Count - first);
+                bool paged = items.Count > pageSize;
+                float height = 20 + count * 92 + (paged ? 80 : 0);
+                float y = top + 138;
+                if (y + height > 1190) y = top + 40 - height;
+                menu = ui.Panel(blocker.transform, "Choices", 1000 + y, 620, height, Ink);
+                for (int row = 0; row < count; row++)
+                {
+                    int index = first + row;
+                    ui.Button(menu.transform, items[index], 10 + row * 92, 596, 86, () =>
+                    {
+                        Close();
+                        select(index);
+                    }, index == selected, 30);
+                }
+                if (!paged) return;
+                float footer = height - 88;
+                if (first > 0)
+                    ui.Button(menu.transform, "이전", footer, 186, 74,
+                        () => { first -= pageSize; Draw(); }, false, 28, -202);
+                ui.Label(menu.transform, $"{first / pageSize + 1} / {(items.Count + pageSize - 1) / pageSize}",
+                    footer, 180, 74, 26, Color.white);
+                if (first + count < items.Count)
+                    ui.Button(menu.transform, "다음", footer, 186, 74,
+                        () => { first += pageSize; Draw(); }, false, 28, 202);
             }
+            Draw();
         }
 
         private void Review(ParticipantRecord record, bool reassign)
@@ -151,17 +206,12 @@ namespace PulmoTrainer.Clinical
             {
                 ui.Label(page, title, y, 582, 38, 26, Secondary, false, TextAnchor.MiddleLeft);
                 var text = ui.Label(page, value, y + 38, 582, h, 29, Ink, true, TextAnchor.UpperLeft);
-                if (value.Length > 18)
-                {
-                    text.resizeTextMinSize = 19;
-                    text.resizeTextMaxSize = 29;
-                    text.resizeTextForBestFit = true;
-                }
+                if (value.Length > 18) FitLongValue(text);
             }
             Row("참여병원", record.SiteName, 289, 52);
             Row("연구대상자 번호", record.ParticipantNumber, 386, 52);
             Row("호흡훈련기 번호", record.DeviceId, 483, 83);
-            Row("대상 질환", record.Diagnosis, 606, 113);
+            Row("진단명", record.Diagnosis, 606, 113);
             Row("중증도", record.Severity, 756, 113);
             Actions(reassign ? "재배정 완료" : "등록 완료", () => Submitted?.Invoke(record), "수정하기");
         }

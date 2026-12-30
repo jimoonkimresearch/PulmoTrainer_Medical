@@ -18,6 +18,11 @@ namespace PulmoTrainer.Clinical
         private enum Phase { Menu, Rotate, Align, Center, Loading, Training, Returning, Export }
         private static ClinicalFlow owner;
         [SerializeField, Min(2f)] private float trackingTimeoutSeconds = 12f;
+        [SerializeField] private ClinicalDiagnosis[] diagnoses =
+        {
+            new ClinicalDiagnosis("뇌성마비", "GMFCS Level I", "GMFCS Level II", "GMFCS Level III",
+                "GMFCS Level IV", "GMFCS Level V")
+        };
         private readonly ClinicalXr xr = new ClinicalXr();
         private ClinicalRegistry registry;
         private ClinicalView view;
@@ -62,7 +67,7 @@ namespace PulmoTrainer.Clinical
                 cam.stereoTargetEye = StereoTargetEyeMask.None;
                 view = screen.AddComponent<ClinicalView>();
                 view.Submitted += SaveRegistration;
-                view.ReassignRequested += () => view.ShowRegistration(registry.Current);
+                view.ReassignRequested += () => view.ShowRegistration(registry.Current, diagnoses);
                 view.BackRequested += Menu;
                 view.StartRequested += Rotate;
                 view.AlignRequested += Center;
@@ -92,7 +97,7 @@ namespace PulmoTrainer.Clinical
                     notifyFailure = false;
                     view.ShowError("훈련 기록을 저장하는 중 문제가 발생했습니다. 연구진에게 알려주세요.");
                 }
-                else if (registry.Current == null) view.ShowRegistration(null);
+                else if (registry.Current == null) view.ShowRegistration(null, diagnoses);
                 else view.ShowMenu(ClinicalRun.NextNumber(registry.ParticipantRoot, registry.Current.ParticipantCode));
             }
             catch (Exception error) { StorageError(error); }

@@ -45,6 +45,14 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier: CommonAD::PulmoTrainer.Clinical.ClinicalFlow
   trackingTimeoutSeconds: 12
+  diagnoses:
+  - name: "뇌성마비"
+    levels:
+    - GMFCS Level I
+    - GMFCS Level II
+    - GMFCS Level III
+    - GMFCS Level IV
+    - GMFCS Level V
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

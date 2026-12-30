@@ -177,15 +177,42 @@ namespace PulmoTrainer.Clinical
             var button = face.gameObject.AddComponent<Button>();
             button.targetGraphic = face;
             button.onClick.AddListener(() => clicked());
-            Label(face.transform, title, 0, width - 24, height, size, primary ? Color.white : Accent, true);
+            var text = Label(face.transform, title, 0, width - 24, height, size,
+                primary ? Color.white : Accent, true);
+            if (title.Length > 18) FitLongValue(text);
+        }
+
+        internal static void FitLongValue(Text text)
+        {
+            text.resizeTextMinSize = 18;
+            text.resizeTextMaxSize = text.fontSize;
+            text.resizeTextForBestFit = true;
+        }
+
+        private Image FieldBox(Transform parent, string title, float top)
+        {
+            Label(parent, title, top, 608, 44, 29, Ink, true, TextAnchor.MiddleLeft);
+            Image box = Panel(parent, "Input", top + 46, 620, 86, Color.white);
+            box.raycastTarget = true;
+            return box;
+        }
+
+        internal Text Choice(Transform parent, string title, string value, float top, Action open)
+        {
+            Image box = FieldBox(parent, title, top);
+            var button = box.gameObject.AddComponent<Button>();
+            button.targetGraphic = box;
+            button.onClick.AddListener(() => open());
+            Label(box.transform, "▼", 0, 566, 86, 25, Accent, false, TextAnchor.MiddleRight);
+            var caption = Label(box.transform, value, 0, 510, 86, 32, Ink, false, TextAnchor.MiddleLeft, -28);
+            FitLongValue(caption);
+            return caption;
         }
 
         internal InputField Field(Transform parent, string title, string hint, string value,
             float top, int length, bool code = false)
         {
-            Label(parent, title, top, 608, 44, 29, Ink, true, TextAnchor.MiddleLeft);
-            Image box = Panel(parent, "Input", top + 46, 620, 86, Color.white);
-            box.raycastTarget = true;
+            Image box = FieldBox(parent, title, top);
             var field = box.gameObject.AddComponent<InputField>();
             field.targetGraphic = box;
             var input = Label(box.transform, "", 4, 566, 78, 32, Ink, false, TextAnchor.MiddleLeft);
