@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""PulmoTrainer research sessions: local USB/ADB operations and offline checks.
+"""PulmoTrainer research sessions: offline checks, Python 3.10+.
+
+  python clinical_device.py verify EXPORTED.zip
+  python clinical_device.py verify UNPACKED_DIRECTORY
+
+Legacy builds only (requires adb):
 
   python clinical_device.py [-s SERIAL] status
   python clinical_device.py [-s SERIAL] assign PT-001
   python clinical_device.py [-s SERIAL] collect NEW_DIRECTORY
   python clinical_device.py verify NEW_DIRECTORY
 
+Verify reads ZIPs in place without extraction. Keep schema.csv alongside this script.
 Use only issued study codes, never names or other identifying information.
 Close the app before assign/collect. Collect copies session files to a new
 directory and verifies them. Verify also accepts a single session directory.
-Keep schema.csv next to this script. Only device commands need adb on PATH.
 Exit: 0 clean, 1 review needed, 2 command or device error.
 """
 
@@ -17,6 +22,8 @@ import argparse
 from collections import Counter
 import csv
 from datetime import datetime
+import hashlib
+import json
 import math
 from pathlib import Path
 import re
@@ -24,6 +31,8 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import zipfile
+import zlib
 
 
 PACKAGE = "com.PlayLab.PulmoTrainerVR"
@@ -35,6 +44,9 @@ SESSION = re.compile(r"[0-9a-f]{32}")
 EVENTS, FRAMES, STATUS = "events.csv", "frame_telemetry.csv", "session.status"
 FAILED = "recording.failed"
 GAMES = {"Rocket", "Candle", "Inhaler"}
+MANIFEST = "export_manifest.json"
+PARTICIPANT = "participant.json"
+SCHEMA = Path(__file__).with_name("schema.csv")
 
 
 def require(condition, message):
@@ -124,7 +136,7 @@ class Device:
 
 def read_schema():
     headers = {FRAMES: [], EVENTS: []}
-    with Path(__file__).with_name("schema.csv").open(encoding="utf-8-sig", newline="") as file:
+    with SCHEMA.open(encoding="utf-8-sig", newline="") as file:
         for item in csv.DictReader(file, strict=True):
             if item["file"] in headers:
                 headers[item["file"]].append(item["column"])
@@ -168,10 +180,12 @@ def rows(path, header, identity, event_stamps):
     frames = path.name == FRAMES
     last_index, last_stamp, last_observed = -1, None, -1
     # CsvRow always terminates a record. A cut within its last cell may still parse.
-    with path.open("rb") as binary:
-        require(binary.seek(0, 2) > 0, f"{path.name}: empty file")
-        binary.seek(-1, 2)
-        require(binary.read(1) == b"\n", f"{path.name}: truncated record")
+    # Exported ZIPs already had their final byte checked during the hash pass.
+    if not isinstance(path, zipfile.Path):
+        with path.open("rb") as binary:
+            require(binary.seek(0, 2) > 0, f"{path.name}: empty file")
+            binary.seek(-1, 2)
+            require(binary.read(1) == b"\n", f"{path.name}: truncated record")
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.reader(file, strict=True)
         require(next(reader, None) == header, f"{path.name}: header differs from schema.csv")
@@ -342,24 +356,32 @@ def check_session(folder, headers, status):
             f"stale={quality['stale']} attention={quality['tracked']} gazeLost={events['GazeLost']}")
 
 
-def verify(root):
+def verify_sessions(root, participant=None, damaged=None):
     headers = read_schema()
     folders = [root] if SESSION.fullmatch(root.name) else sorted(
-        p for p in root.iterdir() if p.is_dir() and SESSION.fullmatch(p.name))
+        (p for p in root.iterdir() if p.is_dir() and SESSION.fullmatch(p.name)), key=lambda p: p.name)
     require(folders, "No session folders found")
     errors, completed = 0, Counter()
     for folder in folders:
         description = "Unconfirmed"
         try:
+            if damaged and folder.name in damaged:
+                raise ValueError(damaged[folder.name])
+            if participant and (folder / PARTICIPANT).exists():
+                check_registration(folder / PARTICIPANT, participant)
             if (folder / FAILED).exists():
                 description = "Failed"
                 raise ValueError("recording.failed present")
             with (folder / EVENTS).open(encoding="utf-8-sig", newline="") as file:
                 first = next(csv.DictReader(file, strict=True), {})
+                if participant:
+                    require(first.get("participantCode") == participant, "Events participant mismatch")
                 if first.get("schemaVersion") == "1.0":
                     print(f"{folder.name}: legacy 1.0; no credit")
                     continue
             status = read_status(folder)
+            if participant:
+                require(status.get("participantCode", participant) == participant, "Status participant mismatch")
             state = status["state"]
             description = f"{state} ({status['reason']})"
             details = check_session(folder, headers, status)
@@ -370,7 +392,7 @@ def verify(root):
                 completed[(code, number)] += 1
             elif state != "NotStarted":
                 errors += 1
-        except (OSError, ValueError, csv.Error, KeyError) as error:
+        except (OSError, ValueError, csv.Error, KeyError, zipfile.BadZipFile, zlib.error) as error:
             print(f"{folder.name}: {description}; no credit: {error}", file=sys.stderr)
             errors += 1
     for (code, number), count in completed.items():
@@ -381,6 +403,99 @@ def verify(root):
     return int(errors != 0)
 
 
+def read_object(path):
+    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    require(isinstance(value, dict), f"Invalid {path.name}")
+    return value
+
+
+def check_registration(path, code):
+    data = read_object(path)
+    require(data.get("participantCode") == code and
+            f"{data.get('siteCode')}-{data.get('participantNumber')}" == code,
+            "Registration participant mismatch")
+    require(all(isinstance(data.get(k), str) and data[k].strip() for k in (
+        "siteName", "deviceId", "diagnosis", "severity", "installationId", "registeredAtUtc",
+        "phoneModel", "osVersion", "appVersion")), "Incomplete registration")
+    uuid.UUID(data["installationId"])
+
+
+def inventory(root):
+    if isinstance(root, zipfile.Path):
+        names = [info.filename for info in root.root.infolist() if not info.is_dir()]
+    else:
+        names = []
+        for path in root.rglob("*"):
+            require(not path.is_symlink(), "Unexpected link in export")
+            if path.is_file():
+                names.append(path.relative_to(root).as_posix())
+    require(len({name.casefold() for name in names}) == len(names), "Duplicate export paths")
+    for name in names:
+        require(not any(part in ("", ".", "..") for part in name.split("/")) and
+                "\\" not in name and ":" not in name, "Invalid export path")
+    return set(names)
+
+
+def verify_payload(path, entry):
+    digest = hashlib.sha256()
+    size, last = 0, None
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+            size += len(block)
+            last = block[-1:]
+    require(size == entry.get("size") and digest.hexdigest() == str(entry.get("sha256")).lower(),
+            f"{path.name}: file size or SHA-256 mismatch")
+    if path.name in (EVENTS, FRAMES):
+        require(last == b"\n", f"{path.name}: truncated record")
+
+
+def verify_export(root):
+    names = inventory(root)
+    require({MANIFEST, PARTICIPANT, "schema.csv"} <= names, "Missing manifest, registration or schema")
+    manifest = read_object(root / MANIFEST)
+    code = manifest.get("participantCode")
+    require(isinstance(code, str) and CODE.fullmatch(code), "Invalid export participant")
+    require(manifest.get("exportedAtUtc") and manifest.get("appVersion"), "Missing export metadata")
+    entries = manifest.get("files")
+    require(isinstance(entries, list) and all(isinstance(e, dict) and isinstance(e.get("path"), str)
+            for e in entries), "Invalid export file list")
+    expected = names - {MANIFEST}
+    require(len(entries) == len(expected) and {e["path"] for e in entries} == expected,
+            "Manifest inventory mismatch: missing, extra or duplicate files")
+    damaged = {}
+    for item in entries:
+        name = item["path"]
+        path = root / name
+        try:
+            verify_payload(path, item)
+        except (OSError, ValueError, zipfile.BadZipFile, zlib.error) as exc:
+            parts = name.split("/")
+            if len(parts) < 3 or parts[0] != "Telemetry" or not SESSION.fullmatch(parts[1]):
+                raise
+            damaged[parts[1]] = str(exc)
+        if name.startswith("Registrations/") and path.name == PARTICIPANT:
+            check_registration(path, code)
+    check_registration(root / PARTICIPANT, code)
+    require((root / "schema.csv").read_text(encoding="utf-8-sig") == SCHEMA.read_text(encoding="utf-8-sig"),
+            "Export schema differs from the local schema.csv")
+    print(f"Export: {code}; files checked={len(entries)}; damaged session payloads={len(damaged)}")
+    return verify_sessions(root / "Telemetry", code, damaged)
+
+
+def verify(root):
+    try:
+        if root.is_file():
+            with zipfile.ZipFile(root) as archive:
+                return verify_export(zipfile.Path(archive))
+        if (root / MANIFEST).exists() or (root / PARTICIPANT).exists() and (root / "Telemetry").exists():
+            return verify_export(root)
+        return verify_sessions(root)
+    except (zipfile.BadZipFile, zlib.error, OSError, ValueError, KeyError, RuntimeError, EOFError) as error:
+        print(f"Review required: {error}", file=sys.stderr)
+        return 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-s", "--serial", help="authorized serial shown by adb devices")
@@ -388,7 +503,7 @@ def main():
     commands.add_parser("status")
     commands.add_parser("assign").add_argument("code", metavar="CODE")
     commands.add_parser("collect").add_argument("dest", type=Path, metavar="DEST")
-    commands.add_parser("verify").add_argument("dest", type=Path, metavar="LOCAL_DIR")
+    commands.add_parser("verify").add_argument("dest", type=Path, metavar="ZIP_OR_LOCAL_DIR")
     args = parser.parse_args()
     if args.action == "verify":
         return verify(args.dest.resolve())
