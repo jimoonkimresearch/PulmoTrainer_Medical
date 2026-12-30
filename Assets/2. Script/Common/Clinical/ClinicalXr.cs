@@ -29,14 +29,18 @@ namespace PulmoTrainer.Clinical
 
         internal static void Portrait()
         {
-#if !UNITY_EDITOR
+#if UNITY_EDITOR
+            ClinicalGameView.SetLandscape(false);
+#else
             Screen.orientation = ScreenOrientation.Portrait;
 #endif
         }
 
         internal static void AllowRotation()
         {
-#if !UNITY_EDITOR
+#if UNITY_EDITOR
+            ClinicalGameView.SetLandscape(true);
+#else
             Screen.autorotateToPortrait = true;
             Screen.autorotateToPortraitUpsideDown = false;
             Screen.autorotateToLandscapeLeft = true;
