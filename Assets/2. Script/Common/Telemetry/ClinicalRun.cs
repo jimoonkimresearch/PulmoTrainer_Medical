@@ -72,6 +72,11 @@ namespace PulmoTrainer.Telemetry
             return checked(last + 1);
         }
 
+#if UNITY_EDITOR
+        internal static string EditorCounterKey(string code) =>
+            !string.IsNullOrEmpty(code) && ValidCode(code) ? CounterPrefix + code : null;
+#endif
+
         private static bool ValidCode(string code)
         {
             if (code.Length < 2 || code.Length > 24 || code[0] < 'A' || code[0] > 'Z') return false;
