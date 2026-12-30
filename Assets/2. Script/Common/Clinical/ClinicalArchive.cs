@@ -178,7 +178,7 @@ namespace PulmoTrainer.Clinical
         private void Add(string name, Stream input)
         {
             using var sha = SHA256.Create();
-            using var output = zip.CreateEntry(name, CompressionLevel.Fastest).Open();
+            using var output = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Fastest).Open();
             long size = 0;
             int count;
             while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
