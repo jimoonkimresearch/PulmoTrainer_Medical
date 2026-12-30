@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace PulmoTrainer.Clinical
 {
     // Main-thread entry points. The caller owns the temporary ZIP until a
-    // terminal result: 0 pending, 1 saved, 2 cancelled, -1 failed.
+    // terminal result: 0 pending, 1 saved, 2 cancelled, 3 Android picker saved, -1 failed.
     internal static class ClinicalPlatform
     {
 #if UNITY_ANDROID && !UNITY_EDITOR

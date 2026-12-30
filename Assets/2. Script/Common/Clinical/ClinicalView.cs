@@ -220,7 +220,12 @@ namespace PulmoTrainer.Clinical
         {
             Page("Export confirmation", () => ShowMenu(nextSession));
             Heading("데이터 내보내기", "연구진이 자료를 회수할 때 사용해 주세요.");
-            ui.Label(page, "현재 대상자의 등록 정보와 훈련 기록을\nZIP 파일로 저장합니다.\n\n휴대전화의 다운로드 폴더 등\n연구진이 지정한 위치를 선택해 주세요.",
+#if UNITY_ANDROID && !UNITY_EDITOR
+            const string destination = "다운로드 폴더에 자동으로 저장합니다.\n저장 창이 열리면 ‘저장’을 눌러 주세요.";
+#else
+            const string destination = "ZIP 파일을 저장할 위치를 선택해 주세요.";
+#endif
+            ui.Label(page, "현재 대상자의 등록 정보와 훈련 기록을\nZIP 파일로 내보냅니다.\n\n" + destination,
                 361, 630, 385, 31, Ink);
             Actions("내보내기", () => ExportRequested?.Invoke());
         }

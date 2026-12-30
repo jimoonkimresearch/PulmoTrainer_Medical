@@ -2,9 +2,14 @@ package com.playlab.pulmo;
 
 import android.app.Activity;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.util.Log;
 import androidx.annotation.Keep;
 import java.io.File;
@@ -13,20 +18,61 @@ import java.io.IOException;
 import java.io.OutputStream;
 
 /**
- * An app-private recipient for the Storage Access Framework result.
- * No changes to UnityPlayerActivity, general storage access or retained URI grants.
+ * Save a completed export to the primary Download directory. Only the fallback
+ * needs an Activity to receive the Storage Access Framework result.
  */
 @Keep
 public final class ClinicalExportActivity extends Activity {
     private static final int CREATE_ZIP = 710;
-    private static final int PENDING = 0, SUCCESS = 1, CANCELLED = 2, FAILED = -1;
+    private static final int PENDING = 0, DOWNLOADED = 1, CANCELLED = 2, SAVED_ELSEWHERE = 3, FAILED = -1;
     private static volatile int result = FAILED;
     private static File source;
 
     public static synchronized void begin(Activity host, String path, String name) {
         if (result == PENDING) throw new IllegalStateException("Export already in progress");
+        File archive = new File(path);
+        if (!archive.isFile() || archive.length() == 0) throw new IllegalArgumentException("Missing ZIP");
+        source = archive;
         result = PENDING;
-        source = new File(path);
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentResolver resolver = host.getApplicationContext().getContentResolver();
+            new Thread(() -> {
+                if (saveDownload(resolver, archive, name)) complete(DOWNLOADED);
+                else openPicker(host, name);
+            }, "PulmoDownload").start();
+        } else {
+            openPicker(host, name);
+        }
+    }
+
+    private static boolean saveDownload(ContentResolver resolver, File archive, String name) {
+        Uri item = null;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            item = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (item == null) return false;
+            copy(resolver, archive, item);
+            // Publish only after all bytes, including the ZIP directory, have closed.
+            ContentValues publish = new ContentValues();
+            publish.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (resolver.update(item, publish, null, null) != 1)
+                throw new IOException("Download was not published");
+            return true;
+        } catch (IOException | RuntimeException error) {
+            if (item != null) {
+                try { resolver.delete(item, null, null); }
+                catch (RuntimeException ignored) { Log.w("PulmoTrainer", "Pending export cleanup failed"); }
+            }
+            Log.w("PulmoTrainer", "Downloads unavailable; using the system save dialog");
+            return false;
+        }
+    }
+
+    private static void openPicker(Activity host, String name) {
         host.runOnUiThread(() -> {
             try {
                 if (host.isFinishing() || host.isDestroyed()) {
@@ -62,6 +108,8 @@ public final class ClinicalExportActivity extends Activity {
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/zip")
                 .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", "primary:" + Environment.DIRECTORY_DOWNLOADS))
                 .putExtra(Intent.EXTRA_TITLE, getIntent().getStringExtra(Intent.EXTRA_TITLE));
         try {
             startActivityForResult(intent, CREATE_ZIP);
@@ -83,12 +131,19 @@ public final class ClinicalExportActivity extends Activity {
             complete(FAILED);
         } else {
             ContentResolver resolver = getApplicationContext().getContentResolver();
-            new Thread(() -> copy(resolver, archive, destination), "PulmoExport").start();
+            new Thread(() -> {
+                try {
+                    copy(resolver, archive, destination);
+                    complete(SAVED_ELSEWHERE);
+                } catch (IOException | RuntimeException ex) {
+                    complete(FAILED);
+                }
+            }, "PulmoExport").start();
         }
         finish();
     }
 
-    private static void copy(ContentResolver resolver, File archive, Uri destination) {
+    private static void copy(ContentResolver resolver, File archive, Uri destination) throws IOException {
         try (FileInputStream input = new FileInputStream(archive);
              OutputStream output = resolver.openOutputStream(destination, "wt")) {
             if (output == null) throw new IOException("Provider unavailable");
@@ -101,10 +156,6 @@ public final class ClinicalExportActivity extends Activity {
             }
             output.flush();
             if (written == 0 || written != archive.length()) throw new IOException("Incomplete archive");
-        } catch (IOException | RuntimeException ex) {
-            complete(FAILED);
-            return;
         }
-        complete(SUCCESS); // Include provider close failures in the result.
     }
 }

@@ -9,6 +9,9 @@ namespace PulmoTrainer.Clinical
 {
     internal static class ClinicalExport
     {
+        // Native picker and desktop save panel share the original saved/cancelled codes.
+        private const int Saved = 1, Cancelled = 2, SavedWithAndroidPicker = 3;
+
         private static string Cache(ClinicalRegistry registry) => Path.Combine(registry.Root, "ExportCache");
 
         internal static void ClearTemporaryCopies(ClinicalRegistry registry)
@@ -51,7 +54,7 @@ namespace PulmoTrainer.Clinical
             try
             {
                 task.GetAwaiter().GetResult();
-                view.ShowBusy("저장할 위치를 선택해 주세요.\n저장이 끝나면 안내가 표시됩니다.");
+                view.ShowBusy("ZIP 파일을 저장하고 있습니다.\n저장이 끝날 때까지 기다려 주세요.");
                 ClinicalPlatform.BeginExport(path, name);
             }
             catch (Exception error)
@@ -72,11 +75,18 @@ namespace PulmoTrainer.Clinical
                 }
             }
             ClearTemporaryCopies(registry);
-            if (result == 1 && archive.NeedsReview)
-                view.ShowNotice("저장 완료 · 확인 필요", "등록정보가 불완전하거나 일치하지 않는 기록이 있습니다.\n연구진에게 ZIP 파일 검증을 요청해 주세요.");
-            else if (result == 1)
-                view.ShowNotice("내보내기 완료", "선택한 위치에 ZIP 파일을 저장했습니다.\n훈련 기록 폴더: " + task.Result + "개");
-            else if (result == 2)
+            if (result == Saved || result == SavedWithAndroidPicker)
+            {
+                string message = "선택한 위치에 ZIP 파일을 저장했습니다.";
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (result == Saved) message = "내부 저장공간의 다운로드 폴더에 저장했습니다.\n" + name;
+#endif
+                message += "\n훈련 기록 폴더: " + task.Result + "개";
+                if (archive.NeedsReview)
+                    message += "\n일부 등록정보를 확인할 수 없습니다.\n연구진에게 ZIP 검증을 요청해 주세요.";
+                view.ShowNotice(archive.NeedsReview ? "저장 완료 · 확인 필요" : "내보내기 완료", message);
+            }
+            else if (result == Cancelled)
                 view.ShowNotice("저장 취소", "연구자료는 앱에 보관되어 있습니다.");
             else ReportError(view, null);
         }
