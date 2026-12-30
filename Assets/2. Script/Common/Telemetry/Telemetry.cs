@@ -81,6 +81,7 @@ namespace PulmoTrainer.Telemetry
 
         private static void ReportFailure(TelemetrySession failed, Exception error)
         {
+            TrainingTelemetryLogger.ReportFailure();
             failed?.Abort(error);
             string report = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                 + " " + error.GetType().Name + " " + error.HResult;

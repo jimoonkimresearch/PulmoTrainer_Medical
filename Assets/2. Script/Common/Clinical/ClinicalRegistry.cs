@@ -52,10 +52,13 @@ namespace PulmoTrainer.Clinical
         internal static void WriteSnapshot(string folder, ParticipantRecord record)
         {
             byte[] data = Encoding.UTF8.GetBytes(JsonUtility.ToJson(record, true));
-            using var file = new FileStream(Path.Combine(folder, "participant.json"),
-                FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            file.Write(data, 0, data.Length);
-            file.Flush(true);
+            string path = Path.Combine(folder, "participant.json");
+            using (var file = new FileStream(path + ".tmp", FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(data, 0, data.Length);
+                file.Flush(true);
+            }
+            File.Move(path + ".tmp", path);
         }
     }
 }

@@ -54,11 +54,23 @@ namespace PulmoTrainer.Telemetry
             Folder = Path.Combine(parent, Id);
             if (Directory.Exists(Folder)) throw new IOException("Duplicate session directory");
             Directory.CreateDirectory(Folder);
-            if (registration != null) ClinicalRegistry.WriteSnapshot(Folder, registration);
+            if (registration != null)
+            {
+                try { ClinicalRegistry.WriteSnapshot(Folder, registration); }
+                catch (Exception error) { MarkFailure(error); throw; }
+            }
         }
 
         internal static int NextNumber(string root, string code)
-            => checked(LastCompleted(Path.Combine(root, "Telemetry"), code) + 1);
+        {
+            int last = LastCompleted(Path.Combine(root, "Telemetry"), code);
+            // Older builds could have committed a marker just before losing the
+            // preferences update. Reconcile that directory without rewriting it.
+            string legacy = Application.persistentDataPath;
+            if (!string.IsNullOrEmpty(legacy) && root != legacy)
+                last = Math.Max(last, LastCompleted(Path.Combine(legacy, "Telemetry"), code));
+            return checked(last + 1);
+        }
 
         private static bool ValidCode(string code)
         {

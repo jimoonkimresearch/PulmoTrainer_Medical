@@ -12,6 +12,7 @@ namespace PulmoTrainer.Telemetry
         private static TrainingTelemetryLogger owner;
         internal static string LegacyDirectory { get; private set; }
         internal static bool RecordingFailed { get; private set; }
+        internal static void ReportFailure() => RecordingFailed = true;
         private static GameObject host;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
