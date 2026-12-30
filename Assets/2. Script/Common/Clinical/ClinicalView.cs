@@ -41,7 +41,7 @@ namespace PulmoTrainer.Clinical
         {
             ui.Label(page, "PulmoTrainer", 29, 610, 60, 30, Accent, true, TextAnchor.MiddleLeft);
             ui.Label(page, title, 98, 610, 82, 48, Ink, true, TextAnchor.MiddleLeft);
-            ui.Label(page, detail, 182, 610, 95, 25, Secondary, false, TextAnchor.UpperLeft);
+            ui.Label(page, detail, 182, 620, 88, 28, Secondary, false, TextAnchor.UpperLeft);
         }
 
         private void Actions(string title, Action accept, string back = "취소")
@@ -59,7 +59,7 @@ namespace PulmoTrainer.Clinical
             }
 
             Page("Staff confirmation", Back);
-            Heading("연구진용 재배정", "기존 기록은 보존됩니다. 대상자가 바뀌면 이전 자료는\n내보내기에서 제외되므로 먼저 회수해 주세요.");
+            Heading("연구진용 재배정", "이전 대상자의 기록은 보존됩니다.\n재배정 전에 해당 자료를 내보내 주세요.");
             ui.Label(page, "현재 배정된 연구대상자 번호를 입력해 주세요.", 388, 610, 98, 28, Ink, true);
             var number = ui.Field(page, "현재 연구대상자 번호", "병원 코드를 제외한 번호", "", 509, 19, true);
             var error = ui.Label(page, "", 659, 610, 90, 26, Warning);
@@ -78,7 +78,7 @@ namespace PulmoTrainer.Clinical
         {
             Page("Registration", reassign ? (Action)Back : CloseFirstRegistration);
             Heading(reassign ? "새 배정 정보" : "연구대상자 등록",
-                "의료진이 연구용 번호로 등록해 주세요.\n이름, 생년월일, 연락처, 의무기록번호는 입력하지 마세요.");
+                "의료진이 연구용 번호로 등록해 주세요.\n이름·생년월일·연락처·의무기록번호 입력 금지");
             var sites = ParticipantRecord.SiteNames;
             int site = draft == null ? -1 : Array.IndexOf(sites, draft.SiteName);
 
@@ -145,12 +145,18 @@ namespace PulmoTrainer.Clinical
         private void Review(ParticipantRecord record, bool reassign)
         {
             Page("Review", () => Form(record, reassign));
-            Heading("입력 내용 확인", "연구 코드: " + record.ParticipantCode + "\n연구대상자와 훈련기 본체의 번호를 확인해 주세요.");
+            Heading("입력 내용 확인", "연구 코드: " + record.ParticipantCode + "\n대상자 번호와 훈련기 번호를 확인해 주세요.");
             ui.Panel(page, "Review card", 264, 640, 653, Color.white);
             void Row(string title, string value, float y, float h)
             {
-                ui.Label(page, title, y, 582, 36, 23, Secondary, false, TextAnchor.MiddleLeft);
-                ui.Label(page, value, y + 36, 582, h, 26, Ink, true, TextAnchor.UpperLeft);
+                ui.Label(page, title, y, 582, 38, 26, Secondary, false, TextAnchor.MiddleLeft);
+                var text = ui.Label(page, value, y + 38, 582, h, 29, Ink, true, TextAnchor.UpperLeft);
+                if (value.Length > 18)
+                {
+                    text.resizeTextMinSize = 19;
+                    text.resizeTextMaxSize = 29;
+                    text.resizeTextForBestFit = true;
+                }
             }
             Row("참여병원", record.SiteName, 289, 52);
             Row("연구대상자 번호", record.ParticipantNumber, 386, 52);
@@ -180,7 +186,7 @@ namespace PulmoTrainer.Clinical
             ui.Label(page, session + "회차", 414, 580, 158, 99, Ink, true);
             ui.Label(page, session > 12 ? "추가 훈련" : "기본 훈련 12회", 579, 560, 70, 28, Accent, true);
             ui.Button(page, "훈련 실행", 749, 620, 137, () => StartRequested?.Invoke(), size: 42);
-            ui.Button(footer, "데이터 내보내기", 0, 356, 90, ConfirmExport, false, 27);
+            ui.Button(footer, "데이터 내보내기", 0, 356, 90, ConfirmExport, false, 30);
         }
 
         private void EnableStaffHold(RectTransform title)

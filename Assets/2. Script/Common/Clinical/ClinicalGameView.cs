@@ -80,6 +80,7 @@ namespace PulmoTrainer.Clinical
             private readonly EditorWindow view;
             private readonly object group, original;
             private readonly MethodInfo getCount, getSize, select;
+            private readonly PropertyInfo lowResolution;
             private readonly List<object> temporary = new List<object>();
 
             internal Selection(EditorWindow view, object group)
@@ -90,6 +91,12 @@ namespace PulmoTrainer.Clinical
                 getSize = group.GetType().GetMethod("GetGameViewSize");
                 select = view.GetType().GetMethod("SizeSelectionCallback");
                 original = At((int)view.GetType().GetProperty("selectedSizeIndex").GetValue(view));
+                // On high-DPI monitors, render aspect presets at native pixel density.
+                var type = view.GetType();
+                var setting = type.GetProperty("lowResolutionForAspectRatios");
+                if (type.GetProperty("forceLowResolutionAspectRatios")?.GetValue(view) is false &&
+                    setting?.CanWrite == true && setting.GetValue(view) is true)
+                    lowResolution = setting;
             }
 
             internal bool Matches(EditorWindow window, object sizes) => view == window && group == sizes;
@@ -105,6 +112,7 @@ namespace PulmoTrainer.Clinical
 
             internal void Select(int width, int height)
             {
+                lowResolution?.SetValue(view, false);
                 var type = original.GetType();
                 var kind = type.GetProperty("sizeType");
                 object aspect = Enum.Parse(kind.PropertyType, "AspectRatio");
@@ -134,8 +142,11 @@ namespace PulmoTrainer.Clinical
                 // Presets can be reordered during Play; identity is safer than a remembered index.
                 int count = Count;
                 if (view != null)
+                {
+                    lowResolution?.SetValue(view, true);
                     for (int i = 0; i < count; i++)
                         if (ReferenceEquals(At(i), original)) { Choose(i); break; }
+                }
                 if (temporary.Count == 0) return;
                 var remove = group.GetType().GetMethod("RemoveCustomSize");
                 for (int i = count - 1; i >= 0; i--)

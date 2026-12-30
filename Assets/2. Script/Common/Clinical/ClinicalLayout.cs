@@ -9,8 +9,8 @@ namespace PulmoTrainer.Clinical
     // Screen-space only. The canvas, event system and runtime assets belong to the menu scene.
     internal sealed class ClinicalLayout : IDisposable
     {
-        internal static readonly Color Ink = new Color32(21, 48, 68, 255);
-        internal static readonly Color Secondary = new Color32(68, 94, 111, 255);
+        internal static readonly Color Ink = new Color32(13, 37, 56, 255);
+        internal static readonly Color Secondary = new Color32(44, 71, 88, 255);
         internal static readonly Color Accent = new Color32(0, 105, 95, 255);
         internal static readonly Color Mist = new Color32(222, 239, 238, 255);
         internal static readonly Color Warning = new Color32(167, 50, 46, 255);
@@ -31,6 +31,7 @@ namespace PulmoTrainer.Clinical
             // ScreenSpaceOverlay must stay at the top level of the menu scene.
             canvas = root.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.pixelPerfect = true;
             root.AddComponent<GraphicRaycaster>();
             if (EventSystem.current == null)
             {
@@ -39,8 +40,12 @@ namespace PulmoTrainer.Clinical
             }
 
             font = Font.CreateDynamicFontFromOSFont(new[] {
+#if UNITY_EDITOR_WIN
+                "Malgun Gothic", "Noto Sans KR", "Arial"
+#else
                 "Noto Sans CJK KR", "Noto Sans KR", "NotoSansCJKkr-Regular", "Apple SD Gothic Neo",
                 "AppleSDGothicNeo-Regular", "Malgun Gothic", "SamsungOneKorean", "Droid Sans Fallback", "Arial"
+#endif
             }, 32);
             ownsFont = font != null;
             if (!ownsFont) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -178,15 +183,15 @@ namespace PulmoTrainer.Clinical
         internal InputField Field(Transform parent, string title, string hint, string value,
             float top, int length, bool code = false)
         {
-            Label(parent, title, top, 608, 42, 25, Ink, true, TextAnchor.MiddleLeft);
+            Label(parent, title, top, 608, 44, 29, Ink, true, TextAnchor.MiddleLeft);
             Image box = Panel(parent, "Input", top + 46, 620, 86, Color.white);
             box.raycastTarget = true;
             var field = box.gameObject.AddComponent<InputField>();
             field.targetGraphic = box;
-            var input = Label(box.transform, "", 4, 566, 78, 29, Ink, false, TextAnchor.MiddleLeft);
+            var input = Label(box.transform, "", 4, 566, 78, 32, Ink, false, TextAnchor.MiddleLeft);
             input.horizontalOverflow = HorizontalWrapMode.Overflow;
             field.textComponent = input;
-            field.placeholder = Label(box.transform, hint, 4, 566, 78, 26, Secondary, false, TextAnchor.MiddleLeft);
+            field.placeholder = Label(box.transform, hint, 4, 566, 78, 29, Secondary, false, TextAnchor.MiddleLeft);
             field.lineType = InputField.LineType.SingleLine;
             field.keyboardType = code ? TouchScreenKeyboardType.ASCIICapable : TouchScreenKeyboardType.Default;
             field.characterLimit = length;
