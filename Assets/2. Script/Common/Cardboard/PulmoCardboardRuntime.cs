@@ -49,7 +49,12 @@ namespace PulmoTrainer.Cardboard
                 if (scanViewerOnFirstUse && !Api.HasDeviceParams()) Api.ScanDeviceParams();
             }
             if (Api.IsGearButtonPressed) Api.ScanDeviceParams();
-            if (allowCloseButtonToQuit && Api.IsCloseButtonPressed) Application.Quit();
+            if (allowCloseButtonToQuit && Api.IsCloseButtonPressed)
+            {
+                if (Clinical.ClinicalFlow.IsTraining) Clinical.ClinicalFlow.ReturnToMenu();
+                else Application.Quit();
+                return;
+            }
             if (Api.IsTriggerHeldPressed) Api.Recenter();
             if (Api.HasNewDeviceParams()) Api.ReloadDeviceParams();
             Api.UpdateScreenParams();

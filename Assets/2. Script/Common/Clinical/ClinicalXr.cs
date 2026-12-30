@@ -87,7 +87,8 @@ namespace PulmoTrainer.Clinical
                 if (validFrames < 3) continue;
                 Api.Recenter();
                 yield return null;
-                Ready = Landscape && Screen.orientation == orientation;
+                Ready = Application.isFocused && Landscape && Screen.orientation == orientation &&
+                    display.running && input.running && HasCenterPose();
                 yield break;
             }
 #elif UNITY_EDITOR

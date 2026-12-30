@@ -28,7 +28,7 @@ namespace PulmoTrainer.Clinical
         internal ClinicalLayout(Transform host)
         {
             var root = new GameObject("Clinical canvas", typeof(RectTransform), typeof(Canvas));
-            root.transform.SetParent(host, false);
+            // ScreenSpaceOverlay must stay at the top level of the menu scene.
             canvas = root.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             root.AddComponent<GraphicRaycaster>();
