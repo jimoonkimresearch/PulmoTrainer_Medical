@@ -24,6 +24,10 @@ public class RocketBehavior2 : MonoBehaviour
     
 
     [SerializeField, Min(0.1f)] private float maxRiseSpeed = 200f;
+    [Tooltip("Visual response to positive pressure only. 0.5 = square root, 1 = linear.")]
+    [SerializeField, Min(0.01f)] private float intensityExponent = 0.5f;
+    [Tooltip("Fraction of the earned distance available before input locks.")]
+    [SerializeField, Range(0f, 1f)] private float activeHeightFraction = 0.75f;
     [Tooltip("Seconds to close 95% of an increase in target speed.")]
     [SerializeField, Min(0.01f)] private float riseResponseSeconds = 0.315f;
     [Tooltip("Seconds to close 95% of a decrease in target speed while blowing.")]
@@ -33,6 +37,14 @@ public class RocketBehavior2 : MonoBehaviour
     [SerializeField, Min(0f)] private float breathEndThreshold = 0.2f;
     [Tooltip("Continuous neutral confirmation before locking this stage's single breath.")]
     [SerializeField, Min(0.01f)] private float inputLockNeutralSeconds = 0.12f;
+    [Tooltip("Usual minimum after input lock. Very short paths finish sooner.")]
+    [SerializeField, Min(0.01f)] private float minPostFlightSeconds = 1f;
+    [Tooltip("Usual maximum. Flight-time floor and speed limit may require more time.")]
+    [SerializeField, Min(0.01f)] private float maxPostFlightSeconds = 3f;
+    [Tooltip("Minimum launch-to-score time at full performance, scaled by the earned ratio.")]
+    [SerializeField, Min(0f)] private float fullScoreFlightSeconds = 5f;
+    [Tooltip("Speed transition time at each end of the remaining path.")]
+    [SerializeField, Min(0f)] private float flightBlendSeconds = 0.3f;
     [Tooltip("Constant visual-only drift after reaching the score height, in world units per second.")]
     [SerializeField, Min(0.01f)] private float postFinishRiseSpeed = 1f;
     private const float ArrivalEpsilon = 0.001f;
@@ -49,7 +61,10 @@ public class RocketBehavior2 : MonoBehaviour
     private float totalFev1;
     private float exhaleSeconds;
     private float neutralSeconds;
+    private float responseSpeed;
     private float currentRiseSpeed;
+    private float activeFlightSeconds, postFlightSeconds;
+    private RocketFlightPlan lockedFlight;
     private float targetHeight;
     private float finalGoalHeight;
     private float flightHeight;
@@ -58,6 +73,8 @@ public class RocketBehavior2 : MonoBehaviour
     private RocketUIManager view;
 
     public float Height => rocketTr != null ? rocketTr.position.y : transform.position.y;
+    private float SpeedLimit => Mathf.Max(0.1f, maxRiseSpeed);
+    private float DriftSpeed => Mathf.Clamp(postFinishRiseSpeed, 0.01f, SpeedLimit);
     public float PerformanceRatio => gameManager != null && gameManager.maxFvc > 0f
         ? Mathf.Clamp01(totalExhale / gameManager.maxFvc) : 0f;
     internal bool BreathInputLocked => inputLocked;
@@ -159,10 +176,11 @@ public class RocketBehavior2 : MonoBehaviour
         {
             float intensity = gameManager != null && gameManager.maxExhalePressure > 0f
                 ? Mathf.Clamp01(sample / gameManager.maxExhalePressure) : 0f;
-            float targetSpeed = Mathf.Max(0.1f, maxRiseSpeed) * intensity;
-            float response = targetSpeed > currentRiseSpeed ? riseResponseSeconds : releaseResponseSeconds;
+            float targetSpeed = intensity > 0f
+                ? SpeedLimit * Mathf.Pow(intensity, Mathf.Max(0.01f, intensityExponent)) : 0f;
+            float response = targetSpeed > responseSpeed ? riseResponseSeconds : releaseResponseSeconds;
             float blend = 1f - Mathf.Exp(-Mathf.Log(20f) * deltaTime / Mathf.Max(0.01f, response));
-            currentRiseSpeed = Mathf.Lerp(currentRiseSpeed, targetSpeed, blend);
+            responseSpeed = Mathf.Lerp(responseSpeed, targetSpeed, blend);
         }
         // One brief noise sample is tolerated; a confirmed end latches until ResetRocket.
         if (PerformanceRatio >= 1f || neutralSeconds >= Mathf.Max(0.01f, inputLockNeutralSeconds))
@@ -174,11 +192,23 @@ public class RocketBehavior2 : MonoBehaviour
         if (inputLocked) return;
         inputLocked = true;
         finalGoalHeight = MapHeight(initialPosition.y, targetHeight, PerformanceRatio);
+        lockedFlight = PlanRemainingFlight();
         if (Telemetry.Enabled && rocketGameManager != null)
         {
             BreathEndReason = PerformanceRatio >= 1f ? "PerformanceReached" : "NeutralHold";
             Telemetry.Observe(rocketGameManager);
         }
+    }
+
+    private RocketFlightPlan PlanRemainingFlight()
+    {
+        float remaining = Mathf.Max(0f, finalGoalHeight - flightHeight);
+        float shortest = Mathf.Max(0.01f, minPostFlightSeconds);
+        float longest = Mathf.Max(shortest, maxPostFlightSeconds);
+        float normal = Mathf.Lerp(shortest, longest, Mathf.Clamp01(remaining / (SpeedLimit * longest)));
+        float timeNeeded = fullScoreFlightSeconds * PerformanceRatio - activeFlightSeconds;
+        return new RocketFlightPlan(flightHeight, finalGoalHeight, currentRiseSpeed,
+            DriftSpeed, SpeedLimit, Mathf.Max(normal, timeNeeded), Mathf.Max(0f, flightBlendSeconds));
     }
 
     private void FixedUpdate()
@@ -188,24 +218,25 @@ public class RocketBehavior2 : MonoBehaviour
         Vector3 next = rocketRb != null ? rocketRb.position : rocketTr.position;
         if (finishStarted)
         {
-            currentRiseSpeed = Mathf.Max(0.01f, postFinishRiseSpeed);
+            currentRiseSpeed = DriftSpeed;
             flightHeight += currentRiseSpeed * deltaTime;
         }
         else if (inputLocked)
         {
-            AdvanceLockedFlight(deltaTime);
+            postFlightSeconds += deltaTime;
+            flightHeight = lockedFlight.HeightAt(postFlightSeconds, out currentRiseSpeed);
         }
         else
         {
-            float goal = MapHeight(initialPosition.y, targetHeight, PerformanceRatio);
-            // Preserve the pre-existing active-breath budget limiter. Only the rise response is faster.
-            if (!neutralInput)
-            {
-                float remaining = Mathf.Max(0f, goal - flightHeight);
-                currentRiseSpeed = Mathf.Min(currentRiseSpeed,
-                    remaining / Mathf.Max(deltaTime, arrivalResponseSeconds));
-            }
-            flightHeight = Mathf.Min(goal, flightHeight + currentRiseSpeed * deltaTime);
+            activeFlightSeconds += deltaTime;
+            float earned = MapHeight(initialPosition.y, targetHeight, PerformanceRatio);
+            float limit = Mathf.Lerp(initialPosition.y, earned, Mathf.Clamp01(activeHeightFraction));
+            float remaining = Mathf.Max(0f, limit - flightHeight);
+            float approach = neutralInput ? deltaTime : Mathf.Max(deltaTime, arrivalResponseSeconds);
+            // Keep the physical speed distinct from a command awaiting the next physics tick.
+            currentRiseSpeed = Mathf.Min(responseSpeed, remaining / approach);
+            if (!neutralInput) responseSpeed = currentRiseSpeed;
+            flightHeight += Mathf.Min(remaining, currentRiseSpeed * deltaTime);
         }
         deformation.RestoreDuringFlight(deltaTime);
         next.y = flightHeight + deformation.VerticalOffset;
@@ -213,31 +244,9 @@ public class RocketBehavior2 : MonoBehaviour
         else rocketTr.position = next;
     }
 
-    private void AdvanceLockedFlight(float deltaTime)
-    {
-        float remaining = Mathf.Max(0f, finalGoalHeight - flightHeight);
-        float travel = currentRiseSpeed * deltaTime;
-        if (travel < remaining)
-        {
-            flightHeight += travel;
-            return;
-        }
-
-        // Split the crossing step: earned flight up to the score height, slow drift after it.
-        // Switching here prevents high-speed MovePosition steps queuing up while LateUpdate
-        // waits for the interpolated pose. Never overwrite the displayed Transform to finish.
-        if (remaining > 0f)
-        {
-            deltaTime = Mathf.Max(0f, deltaTime - remaining / currentRiseSpeed);
-            flightHeight += remaining;
-        }
-        currentRiseSpeed = Mathf.Max(0.01f, postFinishRiseSpeed);
-        flightHeight += currentRiseSpeed * deltaTime;
-    }
-
     private void LateUpdate()
     {
-        if (!inputLocked || finishStarted) return;
+        if (!inputLocked || finishStarted || postFlightSeconds < lockedFlight.Duration) return;
         float physicalHeight = rocketRb != null ? rocketRb.position.y : Height;
         // Wait for MovePosition to be visible, but do not brake to zero or require a settle hold.
         if (flightHeight >= finalGoalHeight && physicalHeight >= finalGoalHeight - ArrivalEpsilon &&
@@ -249,7 +258,7 @@ public class RocketBehavior2 : MonoBehaviour
         if (finishStarted) return;
         finishStarted = true;
         if (rocketRb != null) rocketRb.useGravity = false;
-        currentRiseSpeed = Mathf.Max(0.01f, postFinishRiseSpeed);
+        currentRiseSpeed = DriftSpeed;
         if (playerCtrl != null) playerCtrl.EndFollowing();
         if (effects != null) effects.ResetEffects();
         SetEffect(boostEffect, false);
@@ -280,7 +289,9 @@ public class RocketBehavior2 : MonoBehaviour
         rocketTr.SetPositionAndRotation(initialPosition, initialRotation);
         deformation.ResetScale();
         totalInhale = totalExhale = totalFev1 = 0f;
-        exhaleSeconds = neutralSeconds = currentRiseSpeed = 0f;
+        exhaleSeconds = neutralSeconds = responseSpeed = currentRiseSpeed = 0f;
+        activeFlightSeconds = postFlightSeconds = 0f;
+        lockedFlight = default;
         flightHeight = initialPosition.y;
         finalGoalHeight = initialPosition.y;
         launchStarted = inputLocked = finishStarted = neutralInput = false;
