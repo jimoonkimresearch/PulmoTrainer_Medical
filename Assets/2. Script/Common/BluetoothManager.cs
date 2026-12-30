@@ -233,6 +233,14 @@ public class BluetoothManager : MonoBehaviour
             bluetoothHelperInstance.OnServiceNotFound += OnServiceNotFound;
             bluetoothHelperInstance.OnCharacteristicNotFound += OnCharacteristicNotFound;
             bluetoothHelperInstance.OnCharacteristicChanged += OnCharacteristicChanged;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            bluetoothHelperInstance.OnConnected -= IgnorePending;
+            bluetoothHelperInstance.OnConnectionFailed -= IgnorePending;
+            bluetoothHelperInstance.OnScanEnded -= IgnorePending;
+            bluetoothHelperInstance.OnServiceNotFound -= IgnorePending;
+            bluetoothHelperInstance.OnCharacteristicNotFound -= IgnorePending;
+            bluetoothHelperInstance.OnCharacteristicChanged -= IgnorePending;
+#endif
 
             StartDeviceScan();
         }
@@ -646,22 +654,43 @@ public class BluetoothManager : MonoBehaviour
     {
         if (instance != this) return;
         QuitBLE();
-        SceneManager.sceneLoaded -= OnSceneLoaded;
         instance = null;
     }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    // The Android helper invokes its current delegate when a queued notification
+    // drains, even after Disconnect. Leave only static sinks during the menu.
+    private static void IgnorePending(BluetoothHelper _) { }
+    private static void IgnorePending(BluetoothHelper _, LinkedList<BluetoothDevice> devices) { }
+    private static void IgnorePending(BluetoothHelper _, string service) { }
+    private static void IgnorePending(BluetoothHelper _, string service, string characteristic) { }
+    private static void IgnorePending(BluetoothHelper _, byte[] value, BluetoothHelperCharacteristic channel) { }
+#endif
 
     public void QuitBLE()
     {
         if (shuttingDown) return;
         shuttingDown = true;
-        if (retryCoroutine != null) StopCoroutine(retryCoroutine);
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        StopAllCoroutines();
+        sensorCo = null;
         retryCoroutine = null;
+        currGameManager = null;
         scanPending = false;
         connectionPending = false;
+        wasConnected = subscriptionStarted = receivedPressure = false;
         pressure = 0f;
         Telemetry.Pressure?.BleLinkChanged(false);
         SetStatus("블루투스 종료");
         if (bluetoothHelperInstance == null) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        bluetoothHelperInstance.OnConnected += IgnorePending;
+        bluetoothHelperInstance.OnConnectionFailed += IgnorePending;
+        bluetoothHelperInstance.OnScanEnded += IgnorePending;
+        bluetoothHelperInstance.OnServiceNotFound += IgnorePending;
+        bluetoothHelperInstance.OnCharacteristicNotFound += IgnorePending;
+        bluetoothHelperInstance.OnCharacteristicChanged += IgnorePending;
+#endif
         bluetoothHelperInstance.OnConnected -= onConnected;
         bluetoothHelperInstance.OnConnectionFailed -= OnConnectionFailed;
         bluetoothHelperInstance.OnScanEnded -= OnScanEnded;

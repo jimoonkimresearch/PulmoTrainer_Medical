@@ -185,7 +185,7 @@ public sealed class EditorSimulation : MonoBehaviour
 
     private void Update()
     {
-        if (!IsRunning || instance != this) return;
+        if (!IsRunning || instance != this || receiverOwner == null) return;
         bool exhalePressed = PulmoInput.KeyHeld(exhaleKey);
         bool inhalePressed = PulmoInput.KeyHeld(inhaleKey);
         // A held key must not carry the previous scene's breath into the next scene.
@@ -217,6 +217,17 @@ public sealed class EditorSimulation : MonoBehaviour
             receiver.SetPressure(pressure);
             Telemetry.Pressure?.Simulated(receiverOwner.gameObject, pressure);
         }
+    }
+
+    // Keep the original Play Mode policy and scene subscriptions for the next
+    // run, but never send a held key or synthetic zero back to the old receiver.
+    internal static void DetachTraining()
+    {
+        if (instance == null) return;
+        instance.receiver = null;
+        instance.receiverOwner = null;
+        instance.RestoreLabels();
+        instance.ResetPressure();
     }
 
     private void ResetPressure()
